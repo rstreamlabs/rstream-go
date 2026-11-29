@@ -39,7 +39,7 @@ async def network_gate():
                     pass
                 if time.monotonic() - start >= 25:
                     with open("/tmp/timeouts", "a") as expired:
-                        expired.write("expired\n")
+                        expired.write(writer.get_extra_info("peername")[0] + "\n")
                 return
             source, upstream = await asyncio.open_connection("engine", 443)
             sessions.add(writer)

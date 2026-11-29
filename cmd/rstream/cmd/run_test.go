@@ -197,6 +197,7 @@ func (s *runLoopSource) Watch(ctx context.Context) (<-chan error, error) {
 type runLoopStarter struct {
 	mu     sync.Mutex
 	starts map[string]int
+	stops  map[string]int
 }
 
 func (s *runLoopStarter) Start(ctx context.Context, desired runmodel.DesiredTunnel) (runmodel.Handle, error) {
@@ -205,9 +206,15 @@ func (s *runLoopStarter) Start(ctx context.Context, desired runmodel.DesiredTunn
 	defer s.mu.Unlock()
 	if s.starts == nil {
 		s.starts = make(map[string]int)
+		s.stops = make(map[string]int)
 	}
 	s.starts[desired.Name]++
-	return runLoopHandle{}, nil
+	return runLoopHandle(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.stops[desired.Name]++
+		return nil
+	}), nil
 }
 
 func (s *runLoopStarter) startCount(name string) int {
@@ -216,11 +223,15 @@ func (s *runLoopStarter) startCount(name string) int {
 	return s.starts[name]
 }
 
-type runLoopHandle struct{}
-
-func (runLoopHandle) Stop() error {
-	return nil
+func (s *runLoopStarter) activeCount(name string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starts[name] - s.stops[name]
 }
+
+type runLoopHandle func() error
+
+func (stop runLoopHandle) Stop() error { return stop() }
 
 func TestDockerEventsRespectInventoryBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -400,4 +411,72 @@ func TestInventoryBackoffInterruptsOnWatchTermination(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRunLoopJoinsSubscriptionsAndKeepsActiveInventory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		starter := &runLoopStarter{}
+		recon := reconciler.New(ctx, starter, nil)
+		defer recon.Stop()
+		subscriptions := make(chan chan error, 1)
+		var live, overlap atomic.Int32
+		var outage, removed atomic.Bool
+		source := &runLoopSource{
+			listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
+				if outage.Load() {
+					return nil, rundocker.ErrInventoryUnavailable
+				}
+				desired := []runmodel.DesiredTunnel{{Name: "stable"}}
+				if !removed.Load() {
+					desired = append(desired, runmodel.DesiredTunnel{Name: "peer"})
+				}
+				return desired, nil
+			},
+			watchFunc: func(ctx context.Context) (<-chan error, error) {
+				if live.Add(1) > 1 {
+					overlap.Add(1)
+				}
+				stream := make(chan error)
+				subscriptions <- stream
+				go func() {
+					<-ctx.Done()
+					// A replacement subscription must wait for asynchronous cleanup.
+					time.Sleep(3 * time.Second)
+					live.Add(-1)
+					close(stream)
+				}()
+				return stream, nil
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- runLoop(ctx, source, recon, true, slog.Default()) }()
+		stream := <-subscriptions
+		synctest.Wait()
+		outage.Store(true)
+		stream <- nil
+		synctest.Wait()
+		if starter.activeCount("stable") != 1 || starter.activeCount("peer") != 1 {
+			t.Error("failed inventory stopped a working tunnel")
+		}
+		removed.Store(true)
+		outage.Store(false)
+		for range 16 {
+			stream <- io.ErrUnexpectedEOF
+			stream = <-subscriptions
+			synctest.Wait()
+			if starter.activeCount("stable") != 1 || starter.activeCount("peer") != 0 {
+				t.Error("full inventory did not preserve the surviving worker and remove its peer")
+			}
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		recon.Stop()
+		if live.Load() != 0 || overlap.Load() != 0 || starter.startCount("stable") != 1 || starter.activeCount("stable") != 0 {
+			t.Fatalf("watchers=%d overlaps=%d stable starts=%d remaining=%d", live.Load(), overlap.Load(), starter.startCount("stable"), starter.activeCount("stable"))
+		}
+	})
 }

@@ -18,6 +18,18 @@ inner run -d --name recovery-shell "${common[@]}" -v recovery-server:/home/rstre
   -v webtty server --rstream --no-publish --name recovery-shell --transport plain \
   --e2e --identity-file /home/rstream/server.json --authorized-client-key "$client_key" >/dev/null
 
+command_addresses=()
+for service in recovery-forward recovery-files recovery-shell; do
+  command_addresses+=("$(inner inspect -f '{{(index .NetworkSettings.Networks "recovery_default").IPAddress}}' "$service")")
+done
+commands_timed_out() {
+  local address failures
+  failures=$(compose exec -T gate tail -n "+$((prior + 1))" /tmp/timeouts) || return 1
+  for address in "${command_addresses[@]}"; do
+    grep -Fxq "$address" <<<"$failures" || return 1
+  done
+}
+
 command_status() {
   for service in recovery-forward recovery-files recovery-shell; do
     inner inspect -f '{{.State.Running}}/{{.RestartCount}}' "$service" | grep -qx true/0 || return 1
@@ -33,7 +45,7 @@ command_probes() {
   compose exec -T probe python /fixture/services.py commands && shell_result && command_status
 }
 for phase in startup reconnect; do
-  if ! wait_for 90 gate_timeouts "$((prior + 3))"; then
+  if ! wait_for 90 commands_timed_out; then
     for service in recovery-forward recovery-files recovery-shell; do inner logs --tail 12 "$service"; done
     exit 1
   fi
