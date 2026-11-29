@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# See LICENSE file in the project root for license information.
+# Run against a locally loaded candidate. All labeled containers and Docker
+# events live in a dedicated daemon, which has no external network interface.
+set -euo pipefail
+
+: "${RSTREAM_CANDIDATE_IMAGE:?set to the locally loaded candidate image}"
+root=$(cd "$(dirname "$0")/docker-recovery" && pwd)
+dind_image="docker@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679"
+engine_image="rstream/rstream-engine-ce@sha256:aa4eb38c564ea9d7c457587271e2640fb9a5bf08c373795a7c2b470676ca703e"
+python_image="python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
+umask 077
+fixture=$(mktemp -d)
+daemon=
+tags=()
+cleanup() {
+  if [[ -n "$daemon" ]]; then docker rm -fv "$daemon" >/dev/null || true; fi
+  for tag in "${tags[@]}"; do docker image rm "$tag" >/dev/null || true; done
+  rm -rf "$fixture"
+}
+trap cleanup EXIT
+trap 'echo "Recovery fixture failed at line $LINENO" >&2' ERR
+outer_id=$(docker image inspect -f '{{.Id}}' "$RSTREAM_CANDIDATE_IMAGE")
+for image in "$dind_image" "$engine_image" "$python_image"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null
+done
+cp "$root"/{compose.yaml,engine.yaml,services.py} "$fixture/"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
+  -subj '/CN=engine.test' -addext 'subjectAltName=DNS:engine.test,DNS:*.t.engine.test' \
+  -keyout "$fixture/key.pem" -out "$fixture/cert.pem" 2>/dev/null
+python3 - "$fixture" <<'PY'
+import base64, hashlib, hmac, json, secrets, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def b64(value):
+    return base64.urlsafe_b64encode(value).decode().rstrip("=")
+secret = secrets.token_hex(32)
+parts = [b64(json.dumps({"alg":"HS256","typ":"JWT"}).encode()),
+         b64(json.dumps({"exp":int(time.time())+3600}).encode())]
+parts.append(b64(hmac.new(secret.encode(), ".".join(parts).encode(), hashlib.sha256).digest()))
+(root/"upstream.env").write_text("UPSTREAM_TOKEN="+secrets.token_hex(32)+"\n")
+(root/"engine.env").write_text("RSTREAM_ENGINE_AUTH__JWT__TOKEN_JWT_SECRET="+secret+"\n")
+(root/"client.env").write_text("RSTREAM_AUTHENTICATION_TOKEN="+".".join(parts)+"\n")
+PY
+daemon=$(docker run -d --privileged --network none -v "$fixture:/fixture:ro" \
+  --entrypoint dockerd "$dind_image" --host=unix:///var/run/docker.sock)
+inner() { docker exec "$daemon" docker "$@"; }
+until inner info >/dev/null 2>&1; do
+  if [[ $SECONDS -gt 90 ]]; then docker logs --tail 30 "$daemon"; exit 1; fi
+  sleep 1
+done
+for pair in "engine=$engine_image" "python=$python_image" "cli=$RSTREAM_CANDIDATE_IMAGE"; do
+  tag="rstream-recovery-${daemon:0:12}/${pair%%=*}:test"
+  docker image tag "${pair#*=}" "$tag"
+  tags+=("$tag")
+done
+docker image save "${tags[@]}" | docker exec -i "$daemon" docker image load >/dev/null
+compose() {
+  docker exec -e "ENGINE_IMAGE=${tags[0]}" -e "PYTHON_IMAGE=${tags[1]}" -e "CLI_IMAGE=${tags[2]}" \
+    "$daemon" docker compose -p recovery -f /fixture/compose.yaml "$@"
+}
+wait_for() {
+  local seconds=$1 end=$((SECONDS + $1))
+  shift
+  until "$@" >/dev/null 2>&1; do
+    if (( SECONDS >= end )); then
+      echo "Timed out after ${seconds}s waiting for $1" >&2
+      "$@" >&2 || true
+      compose ps -a >&2
+      compose logs --tail 15 agent engine gate >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+compose up -d engine gate one two probe
+fixture_ready() {
+  compose exec -T probe python -c 'import socket,ssl; socket.create_connection(("gate",443),1).close(); ctx=ssl.create_default_context(cafile="/fixture/cert.pem"); ctx.wrap_socket(socket.create_connection(("engine",443),1),server_hostname="engine.test").close()'
+}
+wait_for 40 fixture_ready
+compose up -d agent
+agent=$(compose ps -aq agent)
+started=$(inner inspect -f '{{.State.StartedAt}}' "$agent")
+loaded_id=$(inner image inspect -f '{{.Id}}' "${tags[2]}")
+echo "Testing candidate $outer_id, loaded $loaded_id"
+test "$(inner inspect -f '{{.Image}}' "$agent")" = "$loaded_id"
+timeout_count() {
+  inner logs "$agent" 2>&1 | grep -F 'QUIC tunnel transport failed:' | grep -F 'TLS tunnel transport failed:' | grep -Ec 'context deadline exceeded|i/o timeout' || true
+}
+both_timed_out() { [[ $(timeout_count) -ge $1 ]]; }
+healthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == healthy ]]; }
+unhealthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == unhealthy ]]; }
+gate_timeouts() { [[ $(compose exec -T gate sh -c 'wc -l < /tmp/timeouts') -ge $1 ]]; }
+
+test_routes() {
+  wait_for 60 healthy
+  compose exec -T probe python /fixture/services.py check
+  test "$(inner inspect -f '{{.State.StartedAt}}' "$agent")" = "$started"
+  test "$(inner inspect -f '{{.RestartCount}}' "$agent")" = 0
+}
+wait_for 70 both_timed_out 2
+compose exec -T gate touch /tmp/enabled
+test_routes
+echo 'Two authenticated routes recovered after startup timeout.'
+for ((cycle=1; cycle<=${RSTREAM_RECOVERY_CYCLES:-1}; cycle++)); do
+  previous=$(compose exec -T gate sh -c 'wc -l < /tmp/timeouts')
+  compose exec -T gate rm /tmp/enabled
+  wait_for 40 unhealthy
+  # Let the post-disconnect transport attempt expire before restoring access.
+  # Auto transport pins TLS after the first successful selection.
+  wait_for 90 gate_timeouts "$((previous + 2))"
+  compose exec -T gate touch /tmp/enabled
+  test_routes
+  echo "Two authenticated routes recovered after disconnection $cycle."
+done
+compose exec -T gate rm /tmp/enabled
+wait_for 40 unhealthy
+inner stop -t 15 "$agent" >/dev/null
+test "$(inner inspect -f '{{.State.ExitCode}}' "$agent")" = 0
+compose exec -T gate touch /tmp/enabled
+test "$(inner inspect -f '{{.State.Running}}' "$agent")" = false
+wait_for 30 compose exec -T probe python /fixture/services.py offline
+echo 'SIGTERM stopped the agent cleanly during recovery.'
+
+# Start an independent lifecycle with egress disabled. SIGINT must interrupt an
+# in-flight handshake, including before the first transport timeout is logged.
+compose exec -T gate rm /tmp/enabled
+inner start "$agent" >/dev/null
+wait_for 40 unhealthy
+inner kill --signal INT "$agent" >/dev/null
+stopped_cleanly() { [[ $(inner inspect -f '{{.State.Running}}/{{.State.ExitCode}}' "$agent") == false/0 ]]; }
+wait_for 15 stopped_cleanly
+echo 'SIGINT interrupted startup and the process exited cleanly.'

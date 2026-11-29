@@ -49,6 +49,10 @@ to the YAML file.
 For Docker discovery, use the complete [Compose example](../examples/run-docker/README.md).
 Its containers declare the upstream and access policy through labels.
 
+If a connection attempt times out during startup or a reconnect, the runner
+retries with backoff while it is running. For example, containers can start
+before the host network is ready. Stop the runner to cancel pending retries.
+
 ## YAML schema
 
 The runner expands environment variables before decoding the YAML. Use variables such as `${RSTREAM_TOKEN}` for scalar values.
@@ -248,3 +252,15 @@ YAML fields below live under `tunnel.http.cors`; Docker labels use the same fiel
 | `maxAge`           | Integer preflight cache lifetime in seconds.                             | 0; range 0–86400.                                                            |
 
 An explicitly supplied list replaces its defaults. Omitting `cors` leaves upstream CORS unchanged; an empty policy is invalid. These options require a published HTTP tunnel. A preflight cannot authorize a subsequent request; normal authentication and resource constraints still apply. Unknown spellings are rejected.
+
+
+### Recovery during outages
+
+Each declared tunnel retries a failed transport attempt while its service is running.
+A permanent Engine rejection stops that tunnel and is reported in the logs. With
+Docker watch enabled, a temporary inventory failure preserves the last successful
+inventory and schedules another read even when containers are idle. When the event
+stream ends, the CLI reconnects and reads the entire inventory to catch changes
+that happened during disconnection. A denied Docker API request is reported to
+the caller. On SIGINT or SIGTERM the CLI cancels pending attempts and stops its
+tunnels. Use an authenticated request to each origin when checking recovery.

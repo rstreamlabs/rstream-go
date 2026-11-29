@@ -3,13 +3,18 @@
 package rundocker
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/events"
@@ -106,5 +111,69 @@ func TestContainerNetworksPreservesIPv6OnlyEndpoints(t *testing.T) {
 	}}})
 	if networks["v6"] != "2001:db8::1" || networks["dual"] != "192.0.2.1" {
 		t.Fatalf("unexpected network selection: %#v", networks)
+	}
+}
+
+func TestDockerAPIDisconnectionAndInventoryClassification(t *testing.T) {
+	var listStatus atomic.Int32
+	var subscriptions atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("API-Version", "1.48")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(int(listStatus.Load()))
+			_, _ = io.WriteString(w, `{"message":"fixture"}`)
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, `{"Type":"container","Action":"start"}`+"\n")
+			w.(http.Flusher).Flush()
+			if subscriptions.Add(1) > 1 {
+				<-r.Context().Done()
+			}
+		default:
+			t.Errorf("unexpected API path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	source, err := NewSource("tcp://"+server.Listener.Addr().String(), "", runmodel.ResolvedContext{}, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	for _, status := range []int{503, 403} {
+		listStatus.Store(int32(status))
+		_, err := source.List(t.Context())
+		if errors.Is(err, ErrInventoryUnavailable) != (status == 503) || IsPermanentAPIError(err) != (status == 403) {
+			t.Fatalf("list status=%d, err=%v", status, err)
+		}
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		changes, err := source.Watch(ctx)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		select {
+		case err, ok := <-changes:
+			if !ok || err != nil {
+				cancel()
+				t.Fatalf("expected lifecycle event, got %v", err)
+			}
+		case <-ctx.Done():
+			cancel()
+			t.Fatal("event stream stalled")
+		}
+		if attempt == 1 {
+			if err = <-changes; !errors.Is(err, io.EOF) {
+				cancel()
+				t.Fatalf("expected end of stream, got %v", err)
+			}
+		}
+		cancel()
+		for range changes {
+		}
 	}
 }

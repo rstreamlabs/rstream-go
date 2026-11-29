@@ -5,6 +5,8 @@ package cmd
 import (
 	"context"
 	"errors"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/netretry"
+	"io"
 	"log/slog"
 	"time"
 
@@ -117,7 +119,7 @@ func init() {
 
 func runLoop(ctx context.Context, source interface {
 	List(context.Context) ([]runmodel.DesiredTunnel, error)
-	Watch(context.Context) (<-chan struct{}, error)
+	Watch(context.Context) (<-chan error, error)
 }, recon *reconciler.Reconciler, watch bool, logger *slog.Logger) error {
 	apply := func() error {
 		desired, err := source.List(ctx)
@@ -137,34 +139,94 @@ func runLoop(ctx context.Context, source interface {
 		}
 		return nil
 	}
-	if err := apply(); err != nil && !watch {
-		return err
-	}
 	if !watch {
-		<-ctx.Done()
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil
+		if err := apply(); err != nil {
+			return err
 		}
-		return ctx.Err()
+		<-ctx.Done()
+		return runStopError(ctx)
 	}
-	ch, err := source.Watch(ctx)
-	if err != nil {
-		return err
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		started := time.Now()
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		events, err := source.Watch(watchCtx)
+		if ctx.Err() != nil {
+			stopWatch()
+			if events != nil {
+				for range events {
+				}
+			}
+			break
+		}
+		if err != nil {
+			stopWatch()
+			return err
+		}
+		err = applyWatchedState(ctx, events, apply)
+		stopWatch()
+		// The source closes its channel after its watcher has released its resources.
+		for range events {
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if rundocker.IsPermanentAPIError(err) {
+			return err
+		}
+		if time.Since(started) >= 30*time.Second {
+			backoff.Reset()
+		}
+		delay := netretry.Jitter(backoff.Next())
+		logger.Warn("Watch ended; resubscribing", "error", err, "retry_in", delay)
+		if !netretry.Wait(ctx, delay) {
+			break
+		}
 	}
-	for {
+	return runStopError(ctx)
+}
+
+func applyWatchedState(ctx context.Context, events <-chan error, apply func() error) error {
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		var retry <-chan time.Time
+		var timer *time.Timer
+		err := apply()
+		if rundocker.IsPermanentAPIError(err) {
+			return err
+		}
+		if errors.Is(err, rundocker.ErrInventoryUnavailable) {
+			timer = time.NewTimer(netretry.Jitter(backoff.Next()))
+			retry = timer.C
+		} else {
+			backoff.Reset()
+		}
+		var watchErr error
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return nil
-			}
-			return ctx.Err()
-		case _, ok := <-ch:
+		case err, ok := <-events:
 			if !ok {
-				return nil
+				watchErr = io.EOF
+			} else {
+				watchErr = err
 			}
-			_ = apply()
+		case <-retry:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if watchErr != nil {
+			return watchErr
 		}
 	}
+	return ctx.Err()
+}
+
+func runStopError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	return ctx.Err()
 }
 
 func loadRuntimeContext(cmd *cobra.Command) (config.Resolved, config.Config, config.EnvSettings, error) {

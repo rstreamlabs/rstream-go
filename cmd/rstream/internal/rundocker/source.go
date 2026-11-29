@@ -4,15 +4,24 @@ package rundocker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 )
+
+var ErrInventoryUnavailable = errors.New("container inventory unavailable")
+
+func IsPermanentAPIError(err error) bool {
+	return errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) || errdefs.IsInvalidArgument(err) || errdefs.IsNotImplemented(err)
+}
 
 type ContextLookup func(name string) (runmodel.ResolvedContext, error)
 
@@ -44,8 +53,13 @@ func NewSource(socket, network string, fallback runmodel.ResolvedContext, lookup
 }
 
 func (s *Source) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
-	result, err := s.client.ContainerList(ctx, client.ContainerListOptions{})
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := s.client.ContainerList(listCtx, client.ContainerListOptions{})
 	if err != nil {
+		if ctx.Err() == nil && !IsPermanentAPIError(err) {
+			return nil, fmt.Errorf("%w: %w", ErrInventoryUnavailable, err)
+		}
 		return nil, err
 	}
 	out := []runmodel.DesiredTunnel{}
@@ -84,31 +98,39 @@ func (s *Source) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
 	return out, nil
 }
 
-func (s *Source) Watch(ctx context.Context) (<-chan struct{}, error) {
-	f := make(client.Filters).Add("type", "container")
-	result := s.client.Events(ctx, client.EventsListOptions{Filters: f})
-	s.logger.Info("Watching Docker events")
-	out := make(chan struct{}, 1)
+func (s *Source) Watch(ctx context.Context) (<-chan error, error) {
+	streamCtx, cancel := context.WithCancel(ctx)
+	// Bound the subscription handshake while leaving a healthy event stream open.
+	timer := time.AfterFunc(30*time.Second, cancel)
+	result := s.client.Events(streamCtx, client.EventsListOptions{Filters: make(client.Filters).Add("type", "container")})
+	timer.Stop()
+	out := make(chan error, 1)
 	go func() {
+		defer close(out)
+		defer func() {
+			cancel()
+			for range result.Err {
+			}
+		}()
 		for {
 			select {
 			case <-ctx.Done():
-				close(out)
 				return
-			case err, ok := <-result.Err:
-				if !ok {
-					close(out)
-					return
+			case err := <-result.Err:
+				if err != nil {
+					select {
+					case out <- err:
+					case <-ctx.Done():
+					}
 				}
-				s.logger.Warn("Docker events error", "error", err)
+				return
 			case msg, ok := <-result.Messages:
 				if !ok {
-					close(out)
 					return
 				}
 				if shouldTriggerDockerEvent(msg) {
 					select {
-					case out <- struct{}{}:
+					case out <- nil:
 					default:
 					}
 				}

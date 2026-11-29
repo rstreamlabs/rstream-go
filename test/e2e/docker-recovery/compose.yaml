@@ -1,0 +1,66 @@
+services:
+  engine:
+    image: ${ENGINE_IMAGE}
+    user: "0"
+    command: [--config, /fixture/engine.yaml]
+    volumes:
+      - /fixture:/fixture:ro
+    env_file: /fixture/engine.env
+    networks:
+      default:
+        aliases: [one.t.engine.test, two.t.engine.test]
+
+  gate:
+    image: ${PYTHON_IMAGE}
+    command: [python, /fixture/services.py, gate]
+    volumes:
+      - /fixture/services.py:/fixture/services.py:ro
+    networks:
+      default:
+        aliases: [engine.test]
+
+  one:
+    image: ${PYTHON_IMAGE}
+    command: [python, /fixture/services.py, upstream, one]
+    volumes:
+      - /fixture/services.py:/fixture/services.py:ro
+    env_file: /fixture/upstream.env
+    labels:
+      rstream.tunnel.one.forward: "8080"
+      rstream.tunnel.one.host: one.t.engine.test
+
+  two:
+    image: ${PYTHON_IMAGE}
+    command: [python, /fixture/services.py, upstream, two]
+    volumes:
+      - /fixture/services.py:/fixture/services.py:ro
+    env_file: /fixture/upstream.env
+    labels:
+      rstream.tunnel.two.forward: "8080"
+      rstream.tunnel.two.host: two.t.engine.test
+
+  probe:
+    image: ${PYTHON_IMAGE}
+    command: [python, /fixture/services.py, probe]
+    volumes:
+      - /fixture/services.py:/fixture/services.py:ro
+      - /fixture/cert.pem:/fixture/cert.pem:ro
+    env_file: /fixture/upstream.env
+
+  agent:
+    image: ${CLI_IMAGE}
+    user: "0"
+    command: [-v, run, --docker, --watch]
+    restart: "no"
+    environment:
+      SSL_CERT_FILE: /fixture/cert.pem
+      RSTREAM_ENGINE: engine.test:443
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /fixture/cert.pem:/fixture/cert.pem:ro
+    env_file: /fixture/client.env
+    healthcheck:
+      test: [CMD, wget, -q, -T, "4", -O, /dev/null, "http://probe:8090/ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 2

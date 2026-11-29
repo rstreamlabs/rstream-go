@@ -34,7 +34,7 @@ func (s *Source) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
 	return desired, nil
 }
 
-func (s *Source) Watch(ctx context.Context) (<-chan struct{}, error) {
+func (s *Source) Watch(ctx context.Context) (<-chan error, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -47,31 +47,33 @@ func (s *Source) Watch(ctx context.Context) (<-chan struct{}, error) {
 		}
 	}
 	s.logger.Info("Watching configuration file", "path", s.path)
-	out := make(chan struct{}, 1)
+	out := make(chan error, 1)
 	go func() {
+		defer close(out)
 		defer watcher.Close()
 		for {
 			select {
 			case <-ctx.Done():
-				close(out)
 				return
 			case event, ok := <-watcher.Events:
 				if !ok {
-					close(out)
 					return
 				}
 				if shouldReloadEvent(event, targets...) {
 					select {
-					case out <- struct{}{}:
+					case out <- nil:
 					default:
 					}
 				}
 			case err, ok := <-watcher.Errors:
 				if !ok {
-					close(out)
 					return
 				}
-				s.logger.Warn("Watcher error", "error", err)
+				select {
+				case out <- err:
+				case <-ctx.Done():
+				}
+				return
 			}
 		}
 	}()

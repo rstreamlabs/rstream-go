@@ -5,10 +5,14 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/rundocker"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/reconciler"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
@@ -52,36 +56,81 @@ func TestRunLoopPropagatesListAndReconcileErrorsOutsideWatchMode(t *testing.T) {
 	}
 }
 
-func TestRunLoopWatchModeRecoversAfterInitialListError(t *testing.T) {
-	ctx := context.Background()
-	events := make(chan struct{}, 1)
-	starter := &runLoopStarter{}
-	recon := reconciler.New(ctx, starter, nil)
-	var calls int
-	source := &runLoopSource{
-		listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
-			calls++
-			if calls == 1 {
-				return nil, errors.New("temporary config error")
-			}
-			return []runmodel.DesiredTunnel{{Name: "watch", Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "9090"}}}, nil
-		},
-		watchFunc: func(context.Context) (<-chan struct{}, error) {
-			events <- struct{}{}
-			close(events)
-			return events, nil
-		},
-	}
-	err := runLoop(ctx, source, recon, true, slog.Default())
-	if err != nil {
-		t.Fatalf("runLoop(watch) error = %v", err)
-	}
-	if calls != 2 {
-		t.Fatalf("List calls = %d, want 2", calls)
-	}
-	if got := starter.startCount("watch"); got != 1 {
-		t.Fatalf("started tunnels = %d, want 1", got)
-	}
+func TestRunLoopRetriesDockerInventoryWithoutEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		starter := &runLoopStarter{}
+		recon := reconciler.New(ctx, starter, nil)
+		defer recon.Stop()
+		events := make(chan error)
+		calls := 0
+		source := &runLoopSource{
+			listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
+				calls++
+				if calls == 1 {
+					return nil, fmt.Errorf("%w: temporary failure", rundocker.ErrInventoryUnavailable)
+				}
+				return []runmodel.DesiredTunnel{{Name: "web"}}, nil
+			},
+			watchFunc: func(ctx context.Context) (<-chan error, error) {
+				go func() { <-ctx.Done(); close(events) }()
+				return events, nil
+			},
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- runLoop(ctx, source, recon, true, slog.Default()) }()
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if calls != 2 || starter.startCount("web") != 1 {
+			t.Errorf("list calls=%d, starts=%d", calls, starter.startCount("web"))
+		}
+		cancel()
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestRunLoopRelistsAfterWatchStreamEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		starter := &runLoopStarter{}
+		recon := reconciler.New(ctx, starter, nil)
+		defer recon.Stop()
+		watches := 0
+		source := &runLoopSource{
+			listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
+				tunnels := []runmodel.DesiredTunnel{{Name: "original"}}
+				if watches == 2 {
+					tunnels = append(tunnels, runmodel.DesiredTunnel{Name: "added-while-disconnected"})
+				}
+				return tunnels, nil
+			},
+			watchFunc: func(ctx context.Context) (<-chan error, error) {
+				watches++
+				events := make(chan error)
+				if watches == 1 {
+					close(events)
+				} else {
+					go func() { <-ctx.Done(); close(events) }()
+				}
+				return events, nil
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- runLoop(ctx, source, recon, true, slog.Default()) }()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if watches != 2 || starter.startCount("original") != 1 || starter.startCount("added-while-disconnected") != 1 {
+			t.Errorf("watches=%d, starts=%v", watches, starter.starts)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestRunLoopWatchErrorIsReturned(t *testing.T) {
@@ -93,7 +142,7 @@ func TestRunLoopWatchErrorIsReturned(t *testing.T) {
 		listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
 			return []runmodel.DesiredTunnel{{Name: "api", Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "8080"}}}, nil
 		},
-		watchFunc: func(context.Context) (<-chan struct{}, error) {
+		watchFunc: func(context.Context) (<-chan error, error) {
 			return nil, watchErr
 		},
 	}
@@ -120,7 +169,7 @@ func TestResolveNamedContextRequiresEngineAndToken(t *testing.T) {
 
 type runLoopSource struct {
 	listFunc  func(context.Context) ([]runmodel.DesiredTunnel, error)
-	watchFunc func(context.Context) (<-chan struct{}, error)
+	watchFunc func(context.Context) (<-chan error, error)
 }
 
 func (s *runLoopSource) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
@@ -130,7 +179,7 @@ func (s *runLoopSource) List(ctx context.Context) ([]runmodel.DesiredTunnel, err
 	return s.listFunc(ctx)
 }
 
-func (s *runLoopSource) Watch(ctx context.Context) (<-chan struct{}, error) {
+func (s *runLoopSource) Watch(ctx context.Context) (<-chan error, error) {
 	if s.watchFunc == nil {
 		return nil, errors.New("watch not configured")
 	}
