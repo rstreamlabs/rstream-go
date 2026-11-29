@@ -110,6 +110,23 @@ def check_routes(offline=False, commands=False, names=("one", "two")):
                 raise ValueError(f"unexpected response for {name}")
 
 
+def edit_tunnels(change):
+    # Both containers mount this Linux volume. Replacing the file here emits
+    # the same directory event as a configuration editor in the agent's mount.
+    path = Path("/config/tunnels.yaml")
+    text = path.read_text()
+    if change == "direct":
+        text = text.replace("  - name: one\n", "  - name: one\n    context: direct\n")
+        text += 'contexts:\n  direct:\n    engine: engine:443\n    token: "${RSTREAM_AUTHENTICATION_TOKEN}"\n    transport:\n      mode: tls\n      tls: {serverName: engine.test, caFile: /fixture/cert.pem}\n'
+    elif change == "replace":
+        text = text.replace("two:8080", "two:8081")
+    elif change == "remove":
+        text = text[:text.index("  - name: two")] + text[text.index("contexts:"):]
+    temp = path.with_suffix(".new")
+    temp.write_text(text)
+    temp.replace(path)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if sys.argv[1] == "upstream":
@@ -136,6 +153,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1] == "gate":
         asyncio.run(network_gate())
+    elif sys.argv[1] in ("direct", "replace", "remove"):
+        edit_tunnels(sys.argv[1])
     elif sys.argv[1] in ("stable", "removed"):
         check_routes(names=("one",))
         if sys.argv[1] == "removed":

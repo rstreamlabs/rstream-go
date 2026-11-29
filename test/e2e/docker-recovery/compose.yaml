@@ -8,7 +8,7 @@ services:
     env_file: /fixture/engine.env
     networks:
       default:
-        aliases: [one.t.engine.test, two.t.engine.test, direct.t.engine.test]
+        aliases: [one.t.engine.test, two.t.engine.test]
 
   gate:
     image: ${PYTHON_IMAGE}
@@ -43,6 +43,8 @@ services:
     image: ${PYTHON_IMAGE}
     command: [python, /fixture/services.py, probe]
     volumes:
+      - configuration:/config
+      - /fixture/tunnels.yaml:/fixture/base.yaml:ro
       - /fixture/services.py:/fixture/services.py:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/upstream.env
@@ -57,7 +59,7 @@ services:
       RSTREAM_ENGINE: engine.test:443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /fixture/tunnels.yaml:/fixture/tunnels.yaml:ro
+      - configuration:/config:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/client.env
     healthcheck:
@@ -65,3 +67,6 @@ services:
       interval: 2s
       timeout: 5s
       retries: 2
+
+volumes:
+  configuration:

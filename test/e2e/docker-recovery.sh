@@ -84,6 +84,7 @@ wait_for() {
 }
 agent_command='-v run --docker --watch'
 compose up -d engine gate one two probe
+compose exec -T probe cp /fixture/base.yaml /config/tunnels.yaml
 fixture_ready() {
   compose exec -T probe python -c 'import socket,ssl; socket.create_connection(("gate",443),1).close(); ctx=ssl.create_default_context(cafile="/fixture/cert.pem"); ctx.wrap_socket(socket.create_connection(("engine",443),1),server_hostname="engine.test").close()'
 }
@@ -132,13 +133,7 @@ recover_routes() {
 test_change_during_open() {
   # Give the first tunnel an independent path to the same Engine. Its route
   # must continue serving while the second control connection is blocked.
-  python3 - "$fixture/tunnels.yaml" <<'PY'
-import sys
-from pathlib import Path
-path = Path(sys.argv[1])
-text = path.read_text().replace("  - name: one\n", "  - name: one\n    context: direct\n")
-path.write_text(text + 'contexts:\n  direct:\n    engine: direct.t.engine.test:443\n    token: "${RSTREAM_AUTHENTICATION_TOKEN}"\n')
-PY
+  compose exec -T probe python /fixture/services.py direct
   wait_for 30 tunnel_log one 'Tunnel updated'
   wait_for 60 compose exec -T probe python /fixture/services.py stable
   local previous
@@ -146,22 +141,11 @@ PY
   compose exec -T gate rm /tmp/enabled
   wait_for 45 gate_blocked "$((previous + 1))"
   compose exec -T probe python /fixture/services.py stable
-  python3 - "$fixture/tunnels.yaml" <<'PY'
-import sys
-from pathlib import Path
-path = Path(sys.argv[1])
-path.write_text(path.read_text().replace("two:8080", "two:8081"))
-PY
+  compose exec -T probe python /fixture/services.py replace
   wait_for 30 tunnel_log two 'Tunnel updated'
   wait_for 45 gate_blocked "$((previous + 2))"
   compose exec -T probe python /fixture/services.py stable
-  python3 - "$fixture/tunnels.yaml" <<'PY'
-import sys
-from pathlib import Path
-path = Path(sys.argv[1])
-text = path.read_text()
-path.write_text(text[:text.index("  - name: two")] + text[text.index("contexts:"):])
-PY
+  compose exec -T probe python /fixture/services.py remove
   wait_for 30 tunnel_log two 'Tunnel removed'
   compose exec -T gate touch /tmp/enabled
   wait_for 45 compose exec -T probe python /fixture/services.py removed
@@ -212,7 +196,7 @@ test_declarative_modes() {
   wait_for 15 stopped_cleanly
   echo 'SIGINT interrupted startup and the process exited cleanly.'
 
-  for agent_command in '-v run --docker' '-v run --apply /fixture/tunnels.yaml' '-v run --apply /fixture/tunnels.yaml --watch'; do
+  for agent_command in '-v run --docker' '-v run --apply /config/tunnels.yaml' '-v run --apply /config/tunnels.yaml --watch'; do
     start_agent
     wait_for 70 both_timed_out 2
     recover_routes
@@ -221,7 +205,7 @@ test_declarative_modes() {
     wait_for 40 unhealthy
     wait_for 90 gate_timeouts "$((previous + 2))"
     recover_routes
-    if [[ $agent_command == *'--apply /fixture/tunnels.yaml --watch' ]]; then test_change_during_open; fi
+    if [[ $agent_command == *'--apply /config/tunnels.yaml --watch' ]]; then test_change_during_open; fi
     inner stop -t 15 "$agent" >/dev/null
     test "$(inner inspect -f '{{.State.ExitCode}}' "$agent")" = 0
     wait_for 30 compose exec -T probe python /fixture/services.py offline
