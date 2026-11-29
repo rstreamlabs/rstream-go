@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,6 +85,20 @@ func (s *Source) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
 			continue
 		}
 		out = append(out, desired...)
+	}
+	if s.options.Watch {
+		// Container and label names compose a tunnel name. Distinct containers
+		// can produce the same name; neither may claim the route.
+		counts := make(map[string]int, len(out))
+		for _, d := range out {
+			counts[d.Name]++
+			if counts[d.Name] == 2 {
+				s.logger.Warn("Skipping ambiguous Docker tunnel name", "tunnel", d.Name)
+			}
+		}
+		if len(counts) < len(out) {
+			out = slices.DeleteFunc(out, func(d runmodel.DesiredTunnel) bool { return counts[d.Name] > 1 })
+		}
 	}
 	s.logger.Info("Docker configuration loaded", "tunnels", len(out))
 	return out, retryErr

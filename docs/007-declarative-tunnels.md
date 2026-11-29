@@ -273,8 +273,9 @@ reported to the caller.
 Once Docker supplies an inventory, a container needs valid tunnel labels,
 an authorized context and a resolvable target to contribute routes. If it
 loses its last address or its labels become invalid, watch mode withdraws its
-routes and continues reconciling its peers. A later valid snapshot restores
-the routes. A temporary failure resolving a container's regional project
+routes and continues reconciling its peers. If multiple declarations produce
+the same tunnel name, watch mode withdraws that name until it is unique.
+A later valid snapshot restores the routes. A temporary failure resolving a container's regional project
 schedules a retry while other valid containers are reconciled. Watch mode also
 retries temporary project lookups for YAML external contexts and the Docker
 default context. Use an authenticated request to each origin when checking recovery.

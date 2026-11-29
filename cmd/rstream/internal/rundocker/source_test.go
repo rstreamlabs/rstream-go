@@ -245,3 +245,43 @@ func TestWatchListsPublishablePeersDuringContainerErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchIsolatesAmbiguousDockerTunnelNames(t *testing.T) {
+	workload := func(name, tunnel string) container.Summary {
+		return container.Summary{
+			Names: []string{"/" + name}, Labels: map[string]string{"rstream.tunnel." + tunnel + ".forward": "8080"},
+			NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{"bridge": {IPAddress: netip.MustParseAddr("10.0.0.1")}}},
+		}
+	}
+	var collision atomic.Bool
+	collision.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("API-Version", "1.48")
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		items := []container.Summary{workload("app", "blue-web"), workload("peer", "web")}
+		if collision.Load() {
+			items = append(items, workload("app-blue", "web"))
+		}
+		if err := json.NewEncoder(w).Encode(items); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	src, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String(), Watch: true}, runmodel.ResolvedContext{Engine: "test:443", Token: "fixture"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	desired, err := src.List(t.Context())
+	if err != nil || len(desired) != 1 || desired[0].Name != "peer-web" {
+		t.Fatalf("ambiguous inventory: count=%d err=%v", len(desired), err)
+	}
+	collision.Store(false)
+	desired, err = src.List(t.Context())
+	if err != nil || len(desired) != 2 || desired[0].Name != "app-blue-web" || desired[1].Name != "peer-web" {
+		t.Fatalf("resolved inventory: count=%d err=%v", len(desired), err)
+	}
+}
