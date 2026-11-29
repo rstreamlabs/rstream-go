@@ -148,7 +148,7 @@ func (r *Runner) run(ctx context.Context, desired runmodel.DesiredTunnel) {
 			return
 		}
 		if !retryableTunnelError(err) {
-			logger.Error("Tunnel stopped", "error", err)
+			logger.Error("Tunnel stopped", "error", err, "retry", false, "action", "update tunnel configuration or credentials")
 			return
 		}
 		retry := netretry.Jitter(backoff.Next())

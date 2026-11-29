@@ -245,7 +245,7 @@ func TestDockerEventsRespectInventoryBackoff(t *testing.T) {
 		var available atomic.Bool
 		done := make(chan error, 1)
 		go func() {
-			done <- applyWatchedState(ctx, events, func() error {
+			done <- applyWatchedState(ctx, events, slog.Default(), func() error {
 				calls.Add(1)
 				if !available.Load() {
 					return rundocker.ErrInventoryUnavailable
@@ -300,7 +300,7 @@ func TestWatchedApplyRecoversRegionalProjectLookup(t *testing.T) {
 		return runmodel.ResolvedContext{Name: name, Engine: res.Engine, Token: res.Token}, err
 	}, nil)
 	events := make(chan error)
-	err := applyWatchedState(ctx, events, func() error {
+	err := applyWatchedState(ctx, events, slog.Default(), func() error {
 		desired, err := source.List(ctx)
 		if err != nil {
 			t.Logf("list: %v", err)
@@ -386,7 +386,7 @@ func TestInventoryBackoffInterruptsOnWatchTermination(t *testing.T) {
 				var calls atomic.Int32
 				done := make(chan error, 1)
 				go func() {
-					done <- applyWatchedState(ctx, events, func() error {
+					done <- applyWatchedState(ctx, events, slog.Default(), func() error {
 						calls.Add(1)
 						return rundocker.ErrInventoryUnavailable
 					})
@@ -479,4 +479,26 @@ func TestRunLoopJoinsSubscriptionsAndKeepsActiveInventory(t *testing.T) {
 			t.Fatalf("watchers=%d overlaps=%d stable starts=%d remaining=%d", live.Load(), overlap.Load(), starter.startCount("stable"), starter.activeCount("stable"))
 		}
 	})
+}
+
+func TestWatchReportsRecoveryAction(t *testing.T) {
+	for _, tc := range []struct {
+		cause     error
+		message   string
+		scheduled bool
+	}{
+		{rundocker.ErrInventoryUnavailable, "retrying", true}, {errors.New("invalid context"), "waiting for a change", false},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			events := make(chan error)
+			close(events)
+			var output strings.Builder
+			logger := slog.New(slog.NewTextHandler(&output, nil))
+			err := applyWatchedState(t.Context(), events, logger, func() error { return tc.cause })
+			log := output.String()
+			if !errors.Is(err, io.EOF) || !strings.Contains(log, tc.cause.Error()) || !strings.Contains(log, tc.message) || strings.Contains(log, "retry_in=") != tc.scheduled {
+				t.Fatalf("watch returned %v, logged %s", err, log)
+			}
+		})
+	}
 }

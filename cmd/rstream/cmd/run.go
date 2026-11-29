@@ -135,15 +135,13 @@ func runLoop(ctx context.Context, source interface {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			logger.Warn("Failed to load desired state", "error", err)
-			return err
+			return fmt.Errorf("load desired state: %w", err)
 		}
 		if err := recon.Reconcile(desired); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			logger.Warn("Failed to reconcile desired state", "error", err)
-			return err
+			return fmt.Errorf("reconcile desired state: %w", err)
 		}
 		return nil
 	}
@@ -171,7 +169,7 @@ func runLoop(ctx context.Context, source interface {
 			stopWatch()
 			return err
 		}
-		err = applyWatchedState(ctx, events, apply)
+		err = applyWatchedState(ctx, events, logger, apply)
 		stopWatch()
 		// The source closes its channel after its watcher has released its resources.
 		for range events {
@@ -194,17 +192,24 @@ func runLoop(ctx context.Context, source interface {
 	return runStopError(ctx)
 }
 
-func applyWatchedState(ctx context.Context, events <-chan error, apply func() error) error {
+func applyWatchedState(ctx context.Context, events <-chan error, logger *slog.Logger, apply func() error) error {
 	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
 	for ctx.Err() == nil {
 		var retryDelay time.Duration
 		err := apply()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		if rundocker.IsPermanentAPIError(err) {
 			return err
 		}
 		if errors.Is(err, rundocker.ErrInventoryUnavailable) || errors.Is(err, errRunProjectUnavailable) {
 			retryDelay = netretry.Jitter(backoff.Next())
+			logger.Warn("Desired state unavailable; retrying", "error", err, "retry_in", retryDelay)
 		} else {
+			if err != nil {
+				logger.Warn("Failed to apply desired state; waiting for a change", "error", err)
+			}
 			backoff.Reset()
 		}
 		if err := waitForWatchedChange(ctx, events, retryDelay); err != nil {
