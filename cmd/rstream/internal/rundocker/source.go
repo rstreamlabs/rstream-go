@@ -17,7 +17,7 @@ import (
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 )
 
-var ErrInventoryUnavailable = errors.New("Docker inventory unavailable")
+var ErrInventoryUnavailable = errors.New("container inventory unavailable")
 
 func IsPermanentAPIError(err error) bool {
 	return errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) || errdefs.IsInvalidArgument(err) || errdefs.IsNotImplemented(err)
