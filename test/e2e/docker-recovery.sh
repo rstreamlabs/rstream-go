@@ -92,6 +92,19 @@ healthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == health
 unhealthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == unhealthy ]]; }
 gate_timeouts() { [[ $(compose exec -T gate sh -c 'wc -l < /tmp/timeouts') -ge $1 ]]; }
 
+# Sample the CLI process between requests. Health probes can briefly open a
+# relay for each of the two routes, so use the lowest of three readings.
+agent_fd_count() {
+  local count lowest=0 sample
+  for sample in 1 2 3; do
+    count=$(inner exec "$agent" sh -ec 'test -d /proc/1/fd && set -- /proc/1/fd/* && echo "$#"')
+    [[ $count =~ ^[0-9]+$ ]] && (( count >= 4 )) || return 1
+    if (( lowest == 0 || count < lowest )); then lowest=$count; fi
+    if (( sample < 3 )); then sleep 1; fi
+  done
+  echo "$lowest"
+}
+
 test_routes() {
   wait_for 60 healthy
   compose exec -T probe python /fixture/services.py check
@@ -101,7 +114,8 @@ test_routes() {
 wait_for 70 both_timed_out 2
 compose exec -T gate touch /tmp/enabled
 test_routes
-echo 'Two authenticated routes recovered after startup timeout.'
+baseline_fds=$(agent_fd_count)
+echo "Two authenticated routes recovered after startup timeout. Agent file descriptors: $baseline_fds."
 for ((cycle=1; cycle<=${RSTREAM_RECOVERY_CYCLES:-1}; cycle++)); do
   previous=$(compose exec -T gate sh -c 'wc -l < /tmp/timeouts')
   compose exec -T gate rm /tmp/enabled
@@ -111,7 +125,12 @@ for ((cycle=1; cycle<=${RSTREAM_RECOVERY_CYCLES:-1}; cycle++)); do
   wait_for 90 gate_timeouts "$((previous + 2))"
   compose exec -T gate touch /tmp/enabled
   test_routes
-  echo "Two authenticated routes recovered after disconnection $cycle."
+  current_fds=$(agent_fd_count)
+  echo "Two authenticated routes recovered after disconnection $cycle. Agent file descriptors: $current_fds (baseline $baseline_fds)."
+  if (( current_fds > baseline_fds + 2 )); then
+    echo "Agent retained more descriptors than the two transient route connections allow." >&2
+    exit 1
+  fi
 done
 compose exec -T gate rm /tmp/enabled
 wait_for 40 unhealthy

@@ -35,7 +35,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           RSTREAM_CANDIDATE_IMAGE: rstream-recovery:ci
-          RSTREAM_RECOVERY_CYCLES: ${{ github.event_name == 'schedule' && '10' || '1' }}
+          RSTREAM_RECOVERY_CYCLES: ${{ github.event_name == 'schedule' && '10' || '4' }}
         run: |
           set -euo pipefail
           make ice-patch

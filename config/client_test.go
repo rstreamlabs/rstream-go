@@ -4,8 +4,12 @@ package config
 
 import (
 	"crypto/tls"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/controlplane"
@@ -196,5 +200,28 @@ func TestTunnelTransportEnvironmentPrecedence(t *testing.T) {
 	_, err = NewClientFromEnvOptions(ClientEnvOptions{RequireEngine: true, TunnelTransport: "invalid"})
 	if err == nil {
 		t.Fatal("expected invalid explicit tunnel transport error")
+	}
+}
+
+func TestRegionalLookupClosesIdleConnection(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	server.Start()
+	defer server.Close()
+	res := Resolved{APIURL: server.URL, Token: "token", Region: "eu-west-3", Context: &Context{ProjectEndpoint: "demo"}}
+	if err := resolveClientRegion(t.Context(), &res); err == nil {
+		t.Fatal("expected failed project lookup")
+	}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("completed regional resolution retained its single-use connection")
 	}
 }

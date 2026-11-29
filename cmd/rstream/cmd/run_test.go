@@ -6,17 +6,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/rundocker"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/reconciler"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runapply"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/rundocker"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 	"github.com/rstreamlabs/rstream-go/config"
+	"github.com/rstreamlabs/rstream-go/controlplane"
 )
 
 func TestRunLoopDoesNotStartDesiredStateAfterCancel(t *testing.T) {
@@ -212,4 +220,184 @@ type runLoopHandle struct{}
 
 func (runLoopHandle) Stop() error {
 	return nil
+}
+
+func TestDockerEventsRespectInventoryBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		events := make(chan error, 32)
+		for range cap(events) {
+			events <- nil
+		}
+		var calls atomic.Int32
+		var available atomic.Bool
+		done := make(chan error, 1)
+		go func() {
+			done <- applyWatchedState(ctx, events, func() error {
+				calls.Add(1)
+				if !available.Load() {
+					return rundocker.ErrInventoryUnavailable
+				}
+				return nil
+			})
+		}()
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("inventory was listed %d times before the first retry", got)
+		}
+		available.Store(true)
+		time.Sleep(40 * time.Second)
+		synctest.Wait()
+		if got := calls.Load(); got != 2 {
+			t.Errorf("inventory calls after recovery = %d, want 2", got)
+		}
+		events <- nil
+		synctest.Wait()
+		if got := calls.Load(); got != 3 {
+			t.Errorf("inventory calls after a healthy change = %d, want 3", got)
+		}
+		close(events)
+		if err := <-done; !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestWatchedApplyRecoversRegionalProjectLookup(t *testing.T) {
+	clearRstreamTestEnv(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"endpoint":"project","routing":"global","regionalEndpoints":[{"provider":"aws","region":"eu-west-3","domain":"eu.test","enginePort":443}]}`)
+	}))
+	defer server.Close()
+	cfg := config.Config{Contexts: []config.Context{{Name: "prod", Engine: "project.global.test:443", APIURL: server.URL, ProjectEndpoint: "project", Region: "eu-west-3"}}}
+	command := runtimeFlagsCommand(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	command.SetContext(ctx)
+	path := filepath.Join(t.TempDir(), "tunnels.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\ntunnels:\n  - name: web\n    context: prod\n    forward: '8080'\n    tunnel:\n      publish: true\ncontexts:\n  prod:\n    external: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := runapply.NewSource(path, runmodel.ResolvedContext{}, func(name string) (runmodel.ResolvedContext, error) {
+		res, err := resolveNamedContext(cfg, config.EnvSettings{Token: "test-token"}, command, name)
+		return runmodel.ResolvedContext{Name: name, Engine: res.Engine, Token: res.Token}, err
+	}, nil)
+	events := make(chan error)
+	err := applyWatchedState(ctx, events, func() error {
+		desired, err := source.List(ctx)
+		if err != nil {
+			t.Logf("list: %v", err)
+			return err
+		}
+		if len(desired) != 1 || desired[0].Context.Engine != "project.eu.test:443" {
+			t.Fatal("expected one tunnel on the resolved regional engine")
+		}
+		close(events)
+		return nil
+	})
+	if !errors.Is(err, io.EOF) || calls.Load() != 2 {
+		t.Fatalf("watch returned %v after %d project lookups", err, calls.Load())
+	}
+}
+
+func TestDockerDefaultContextRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		watch    bool
+		failure  error
+		attempts int
+	}{
+		{"unavailable", true, &controlplane.APIError{StatusCode: 503, Err: errors.New("outage")}, 2},
+		{"rate limited", true, &controlplane.APIError{StatusCode: 429, Err: errors.New("slow down")}, 2},
+		{"attempt deadline", true, context.DeadlineExceeded, 2},
+		{"not watching", false, context.DeadlineExceeded, 1},
+		{"forbidden", true, &controlplane.APIError{StatusCode: 403, Err: errors.New("denied")}, 1},
+		{"invalid config", true, errors.New("invalid"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				res, err := resolveDockerDefaultContext(t.Context(), "prod", func(string) (runmodel.ResolvedContext, error) {
+					calls++
+					if calls == 1 {
+						return runmodel.ResolvedContext{}, runProjectLookupError(tc.failure)
+					}
+					return runmodel.ResolvedContext{Name: "prod"}, nil
+				}, tc.watch, slog.Default())
+				if calls != tc.attempts {
+					t.Fatalf("calls = %d, want %d", calls, tc.attempts)
+				}
+				if tc.attempts == 1 && !errors.Is(err, tc.failure) {
+					t.Fatalf("error = %v, want %v", err, tc.failure)
+				}
+				if tc.attempts == 2 && (err != nil || res.Name != "prod") {
+					t.Fatalf("retry returned %q, %v", res.Name, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDockerDefaultContextCancellationInterruptsBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		var calls atomic.Int32
+		go func() {
+			_, err := resolveDockerDefaultContext(ctx, "prod", func(string) (runmodel.ResolvedContext, error) {
+				calls.Add(1)
+				return runmodel.ResolvedContext{}, runProjectLookupError(context.DeadlineExceeded)
+			}, true, slog.Default())
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || calls.Load() != 1 {
+			t.Fatalf("canceled lookup returned %v after %d calls", err, calls.Load())
+		}
+	})
+}
+
+func TestInventoryBackoffInterruptsOnWatchTermination(t *testing.T) {
+	for _, event := range []string{"closed", "failed", "canceled"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				events := make(chan error, 1)
+				var calls atomic.Int32
+				done := make(chan error, 1)
+				go func() {
+					done <- applyWatchedState(ctx, events, func() error {
+						calls.Add(1)
+						return rundocker.ErrInventoryUnavailable
+					})
+				}()
+				synctest.Wait()
+				var want error
+				start := time.Now()
+				switch event {
+				case "closed":
+					close(events)
+					want = io.EOF
+				case "failed":
+					want = errors.New("watch failed")
+					events <- want
+				case "canceled":
+					cancel()
+					want = context.Canceled
+				}
+				if err := <-done; !errors.Is(err, want) || calls.Load() != 1 || time.Since(start) != 0 {
+					t.Fatalf("watch returned %v after %v and %d inventories", err, time.Since(start), calls.Load())
+				}
+			})
+		})
+	}
 }
