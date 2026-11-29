@@ -1,0 +1,134 @@
+"""Local network fault, two distinct origins and an authenticated route probe."""
+
+import asyncio
+import contextlib
+import http.client
+import http.server
+import socket
+import os
+from pathlib import Path
+import ssl
+import sys
+import time
+import hmac
+import urllib.error
+import urllib.request
+
+
+async def network_gate():
+    enabled = Path("/tmp/enabled")
+    sessions = set()
+
+    async def pump(reader, writer):
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+
+    async def handle(reader, writer):
+        upstream = None
+        tasks = []
+        try:
+            if not enabled.exists():
+                # Consume the ClientHello without answering. The client's own
+                # TLS handshake deadline must fire before the test restores egress.
+                start = time.monotonic()
+                while await reader.read(65536):
+                    pass
+                if time.monotonic() - start >= 25:
+                    with open("/tmp/timeouts", "a") as expired:
+                        expired.write("expired\n")
+                return
+            source, upstream = await asyncio.open_connection("engine", 443)
+            sessions.add(writer)
+            tasks = [asyncio.create_task(pump(reader, upstream)),
+                     asyncio.create_task(pump(source, writer))]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            sessions.discard(writer)
+            for stream in (upstream, writer):
+                if stream is not None:
+                    stream.close()
+                    with contextlib.suppress(OSError):
+                        await stream.wait_closed()
+
+    async with await asyncio.start_server(handle, "0.0.0.0", 443):
+        while True:
+            if not enabled.exists():
+                for writer in tuple(sessions):
+                    writer.close()
+            await asyncio.sleep(0.05)
+
+
+def check_routes(offline=False):
+    trust = ssl.create_default_context(cafile="/fixture/cert.pem")
+    for name in ("one", "two"):
+        url = f"https://{name}.t.engine.test/"
+        if offline:
+            # Confirm that the Engine is up, with the expected certificate.
+            with socket.create_connection(("engine", 443), timeout=2) as raw:
+                with trust.wrap_socket(raw, server_hostname="engine.test"):
+                    pass
+            req = urllib.request.Request(url, headers={
+                "Authorization": "Bearer " + os.environ["UPSTREAM_TOKEN"]})
+            try:
+                with urllib.request.urlopen(req, context=trust, timeout=2):
+                    raise ValueError(f"{name} still reachable after stop")
+            except urllib.error.HTTPError as err:
+                if err.code not in (404, 503):
+                    raise
+            except urllib.error.URLError as err:
+                # CE may close a TLS connection for an unregistered SNI.
+                if not isinstance(err.reason, (ssl.SSLEOFError, ConnectionResetError)):
+                    raise
+            except (ConnectionResetError, http.client.RemoteDisconnected):
+                pass
+            continue
+        try:
+            with urllib.request.urlopen(url, context=trust, timeout=2):
+                raise ValueError(f"{name} accepted an anonymous request")
+        except urllib.error.HTTPError as err:
+            if err.code not in (401, 403):
+                raise
+        token = os.environ["UPSTREAM_TOKEN"]
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(req, context=trust, timeout=2) as response:
+            if response.status != 200 or response.read(256) != name.encode():
+                raise ValueError(f"unexpected response for {name}")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if sys.argv[1] == "upstream":
+            expected = "Bearer " + os.environ["UPSTREAM_TOKEN"]
+            if not hmac.compare_digest(self.headers.get("Authorization", ""), expected):
+                self.send_error(401)
+                return
+            body = sys.argv[2].encode()
+        else:
+            try:
+                check_routes()
+            except (OSError, ValueError) as exc:
+                self.send_error(503, str(exc))
+                return
+            body = b"ready"
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "gate":
+        asyncio.run(network_gate())
+    elif sys.argv[1] in ("check", "offline"):
+        check_routes(offline=sys.argv[1] == "offline")
+    else:
+        port = 8080 if sys.argv[1] == "upstream" else 8090
+        http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -20,4 +20,4 @@ USER rstream
 
 WORKDIR /home/rstream
 
-ENTRYPOINT ["/bin/sh", "-c", "${EXEC} \"$@\"", "--"]
+ENTRYPOINT ["/bin/sh", "-c", "exec \"${EXEC}\" \"$@\"", "--"]
