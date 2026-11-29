@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net"
 	"strings"
 	"time"
@@ -112,7 +111,7 @@ func (r *Runner) run(ctx context.Context, desired runmodel.DesiredTunnel) {
 		"forward", desired.Forward.String(),
 		"source", desired.Source,
 	)
-	backoff := newBackoff(r.retryInitial, r.retryMax)
+	backoff := netretry.NewBackoff(r.retryInitial, r.retryMax)
 	failures := &retryFailureLog{}
 	sessions := sessiongroup.New(ctx)
 	defer sessions.Close()
@@ -144,7 +143,7 @@ func (r *Runner) run(ctx context.Context, desired runmodel.DesiredTunnel) {
 			logger.Info("Tunnel closed")
 			return
 		}
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		if ctx.Err() != nil {
 			logger.Info("Tunnel stopped")
 			return
 		}
@@ -152,7 +151,7 @@ func (r *Runner) run(ctx context.Context, desired runmodel.DesiredTunnel) {
 			logger.Error("Tunnel stopped", "error", err)
 			return
 		}
-		retry := jitterRetry(backoff.Next())
+		retry := netretry.Jitter(backoff.Next())
 		failures.Failed(logger, err, retry)
 		if !netretry.Wait(ctx, retry) {
 			logger.Info("Tunnel stopped")
@@ -179,7 +178,7 @@ func (l *retryFailureLog) Recovered(logger *slog.Logger) {
 }
 
 func retryableTunnelError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil {
 		return false
 	}
 	var engineErr *rstream.EngineError
@@ -387,48 +386,4 @@ func str(v *string) string {
 		return ""
 	}
 	return *v
-}
-
-type backoff struct {
-	current time.Duration
-	initial time.Duration
-	max     time.Duration
-}
-
-func newBackoff(initial, max time.Duration) *backoff {
-	if initial <= 0 {
-		initial = 1 * time.Second
-	}
-	if max <= 0 {
-		max = 30 * time.Second
-	}
-	if max < initial {
-		max = initial
-	}
-	return &backoff{current: initial, initial: initial, max: max}
-}
-
-func jitterRetry(delay time.Duration) time.Duration {
-	spread := delay / 5
-	if spread <= 0 {
-		return delay
-	}
-	return delay - spread + time.Duration(rand.Uint64N(uint64(spread)+1))
-}
-
-func (b *backoff) Next() time.Duration {
-	if b.current < b.initial {
-		b.current = b.initial
-	}
-	val := b.current
-	if b.current >= b.max-b.current {
-		b.current = b.max
-	} else {
-		b.current *= 2
-	}
-	return val
-}
-
-func (b *backoff) Reset() {
-	b.current = b.initial
 }

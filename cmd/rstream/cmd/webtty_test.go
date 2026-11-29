@@ -1183,9 +1183,9 @@ func TestWebTTYServerRetryableError(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "context canceled",
+			name: "attempt canceled",
 			err:  context.Canceled,
-			want: false,
+			want: true,
 		},
 		{
 			name: "configuration error",
@@ -1199,6 +1199,20 @@ func TestWebTTYServerRetryableError(t *testing.T) {
 				t.Fatalf("webTTYServerRetryableError(%v) = %t, want %t", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRunWebTTYServerRetryLoopRecoversFromTransportDeadline(t *testing.T) {
+	attempts := 0
+	err := runWebTTYServerRetryLoop(t.Context(), slog.Default(), true, time.Millisecond, func() error {
+		attempts++
+		if attempts == 1 {
+			return errors.Join(errors.New("QUIC transport unavailable"), fmt.Errorf("TLS setup: %w", context.DeadlineExceeded))
+		}
+		return nil
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("recovery after %d attempts: %v", attempts, err)
 	}
 }
 

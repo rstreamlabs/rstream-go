@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,12 +21,11 @@ import (
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/netretry"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/sessiongroup"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/testengine"
 	"github.com/rstreamlabs/rstream-go/config"
-	"github.com/rstreamlabs/rstream-go/pb"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 const runEngineTestTimeout = 10 * time.Second
@@ -435,7 +433,7 @@ func TestRunnerRunOnceCreatesTunnelAndClosesOnContextCancel(t *testing.T) {
 	defer cancel()
 	tunnelReady := make(chan struct{})
 	dialer := newRunEnginePipeDialer(func(conn net.Conn) error {
-		return serveRunEngineTunnelLifecycle(conn, tunnelReady)
+		return testengine.ServeTunnel(conn, tunnelReady)
 	})
 	desired := runmodel.DesiredTunnel{
 		Name:    "web",
@@ -468,7 +466,7 @@ func TestRunnerRunOnceCreatesTunnelAndClosesOnContextCancel(t *testing.T) {
 func TestRunnerReopensTunnelAfterTransportAttemptDeadline(t *testing.T) {
 	tunnelOpened := make(chan struct{}, 1)
 	delegate := newRunEnginePipeDialer(func(conn net.Conn) error {
-		return serveRunEngineTunnelLifecycle(conn, make(chan struct{}))
+		return testengine.ServeTunnel(conn, make(chan struct{}))
 	})
 	dialer := &flakyRunEngineDialer{
 		remaining: 1,
@@ -542,7 +540,7 @@ func TestRunnerRunCoalescesRetryFailuresAndLogsRecovery(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	tunnelReady := make(chan struct{})
-	delegate := newRunEnginePipeDialer(func(conn net.Conn) error { return serveRunEngineTunnelLifecycle(conn, tunnelReady) })
+	delegate := newRunEnginePipeDialer(func(conn net.Conn) error { return testengine.ServeTunnel(conn, tunnelReady) })
 	dialer := &flakyRunEngineDialer{remaining: 3, delegate: delegate, failure: errors.New("temporary dial failure")}
 	desired := runmodel.DesiredTunnel{Name: "web", Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "1"}, Context: runmodel.ResolvedContext{Engine: "engine.example.com:443", Token: "token", Transport: dialer}, Props: rstream.TunnelProperties{Type: rstream.TunnelTypePtr(rstream.TunnelTypeBytestream)}}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -594,7 +592,7 @@ func TestRunnerRunCoalescesRetryFailuresAndLogsRecovery(t *testing.T) {
 }
 
 func TestBackoffAndStringHelpers(t *testing.T) {
-	backoff := newBackoff(10*time.Millisecond, 25*time.Millisecond)
+	backoff := netretry.NewBackoff(10*time.Millisecond, 25*time.Millisecond)
 	values := []time.Duration{backoff.Next(), backoff.Next(), backoff.Next(), backoff.Next()}
 	want := []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 25 * time.Millisecond, 25 * time.Millisecond}
 	for i := range want {
@@ -606,26 +604,26 @@ func TestBackoffAndStringHelpers(t *testing.T) {
 	if got := backoff.Next(); got != 10*time.Millisecond {
 		t.Fatalf("backoff after Reset() = %s, want 10ms", got)
 	}
-	defaulted := newBackoff(0, 0)
+	defaulted := netretry.NewBackoff(0, 0)
 	if got := defaulted.Next(); got != time.Second {
 		t.Fatalf("default backoff first value = %s, want 1s", got)
 	}
-	normalized := newBackoff(20*time.Millisecond, 10*time.Millisecond)
+	normalized := netretry.NewBackoff(20*time.Millisecond, 10*time.Millisecond)
 	if got := normalized.Next(); got != 20*time.Millisecond {
 		t.Fatalf("normalized backoff first value = %s, want 20ms", got)
 	}
-	overflowSafe := newBackoff(time.Duration(1<<62+1), time.Duration(1<<63-1))
+	overflowSafe := netretry.NewBackoff(time.Duration(1<<62+1), time.Duration(1<<63-1))
 	if first, second := overflowSafe.Next(), overflowSafe.Next(); first <= 0 || second != time.Duration(1<<63-1) {
 		t.Fatalf("overflow-safe backoff values = %s, %s", first, second)
 	}
 	for range 100 {
-		got := jitterRetry(100 * time.Millisecond)
+		got := netretry.Jitter(100 * time.Millisecond)
 		if got < 80*time.Millisecond || got > 100*time.Millisecond {
-			t.Fatalf("jitterRetry() = %s, want [80ms, 100ms]", got)
+			t.Fatalf("netretry.Jitter() = %s, want [80ms, 100ms]", got)
 		}
 	}
-	if got := jitterRetry(time.Nanosecond); got != time.Nanosecond {
-		t.Fatalf("jitterRetry(1ns) = %s, want 1ns", got)
+	if got := netretry.Jitter(time.Nanosecond); got != time.Nanosecond {
+		t.Fatalf("netretry.Jitter(1ns) = %s, want 1ns", got)
 	}
 	value := "id"
 	if str(nil) != "" || str(&value) != "id" {
@@ -778,108 +776,4 @@ func (d *runEnginePipeDialer) wait(t *testing.T) {
 	case <-time.After(runEngineTestTimeout):
 		t.Fatalf("timed out waiting for engine server")
 	}
-}
-
-func serveRunEngineTunnelLifecycle(conn net.Conn, tunnelReady chan<- struct{}) error {
-	reader := bufio.NewReader(conn)
-	writer := bufio.NewWriter(conn)
-	msg, err := readRunEnginePBMessage(reader)
-	if err != nil {
-		return err
-	}
-	if msg.GetOpenControlChannelReq() == nil {
-		return errors.New("expected OpenControlChannelReq")
-	}
-	if err := writeRunEnginePBMessage(writer, &pb.Message{Payload: &pb.Message_OpenControlChannelRsp{OpenControlChannelRsp: &pb.OpenControlChannelRsp{
-		Payload: &pb.OpenControlChannelRsp_Ok_{Ok: &pb.OpenControlChannelRsp_Ok{
-			ClientId: "client-1",
-			ServerDetails: &pb.ServerDetails{
-				Agent: wrapperspb.String("engine"),
-			},
-		}},
-	}}}); err != nil {
-		return err
-	}
-	msg, err = readRunEngineNonHeartbeatMessage(reader)
-	if err != nil {
-		return err
-	}
-	openTunnelReq := msg.GetOpenTunnelReq()
-	if openTunnelReq == nil {
-		return errors.New("expected OpenTunnelReq")
-	}
-	if err := writeRunEnginePBMessage(writer, &pb.Message{Payload: &pb.Message_OpenTunnelRsp{OpenTunnelRsp: &pb.OpenTunnelRsp{
-		RequestId: openTunnelReq.RequestId,
-		Payload: &pb.OpenTunnelRsp_TunnelProperties{TunnelProperties: &pb.TunnelProperties{
-			Id:   wrapperspb.String("tun-1"),
-			Name: wrapperspb.String("web"),
-			Type: wrapperspb.String(string(rstream.TunnelTypeBytestream)),
-		}},
-	}}}); err != nil {
-		return err
-	}
-	close(tunnelReady)
-	msg, err = readRunEngineNonHeartbeatMessage(reader)
-	if err != nil {
-		return err
-	}
-	closeTunnelReq := msg.GetCloseTunnelReq()
-	if closeTunnelReq == nil || closeTunnelReq.TunnelId != "tun-1" {
-		return errors.New("expected CloseTunnelReq for tun-1")
-	}
-	if err := writeRunEnginePBMessage(writer, &pb.Message{Payload: &pb.Message_CloseTunnelRsp{CloseTunnelRsp: &pb.CloseTunnelRsp{TunnelId: "tun-1"}}}); err != nil {
-		return err
-	}
-	msg, err = readRunEngineNonHeartbeatMessage(reader)
-	if err != nil {
-		return err
-	}
-	if msg.GetCloseControlChannelReq() == nil {
-		return errors.New("expected CloseControlChannelReq")
-	}
-	return writeRunEnginePBMessage(writer, &pb.Message{Payload: &pb.Message_CloseControlChannelRsp{CloseControlChannelRsp: &pb.CloseControlChannelRsp{}}})
-}
-
-func readRunEnginePBMessage(r *bufio.Reader) (*pb.Message, error) {
-	lengthBytes := make([]byte, 4)
-	if _, err := io.ReadFull(r, lengthBytes); err != nil {
-		return nil, err
-	}
-	msgBytes := make([]byte, binary.BigEndian.Uint32(lengthBytes))
-	if _, err := io.ReadFull(r, msgBytes); err != nil {
-		return nil, err
-	}
-	msg := &pb.Message{}
-	if err := proto.Unmarshal(msgBytes, msg); err != nil {
-		return nil, err
-	}
-	return msg, nil
-}
-
-func readRunEngineNonHeartbeatMessage(r *bufio.Reader) (*pb.Message, error) {
-	for {
-		msg, err := readRunEnginePBMessage(r)
-		if err != nil {
-			return nil, err
-		}
-		if msg.GetHeartbeat() == nil {
-			return msg, nil
-		}
-	}
-}
-
-func writeRunEnginePBMessage(w *bufio.Writer, msg *pb.Message) error {
-	msgBytes, err := proto.Marshal(msg)
-	if err != nil {
-		return err
-	}
-	lengthBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lengthBytes, uint32(len(msgBytes)))
-	if _, err := w.Write(lengthBytes); err != nil {
-		return err
-	}
-	if _, err := w.Write(msgBytes); err != nil {
-		return err
-	}
-	return w.Flush()
 }

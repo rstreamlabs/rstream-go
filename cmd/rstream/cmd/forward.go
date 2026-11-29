@@ -142,7 +142,7 @@ var forwardCmd = &cobra.Command{
 			}
 		}()
 		err = runForwardWithUI(cmd.Context(), s.UI, s.run)
-		if err != nil && errors.Is(err, context.Canceled) {
+		if err == context.Canceled {
 			return nil
 		}
 		return err
@@ -352,6 +352,9 @@ func (s *forwardCtx) run(ctx context.Context) error {
 			return err
 		}
 		err := s.runOnce(ctx, sessions)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		var reported statusReportedError
 		if err != nil && !errors.As(err, &reported) {
 			status := newForwardStatus(nil)
@@ -364,10 +367,7 @@ func (s *forwardCtx) run(ctx context.Context) error {
 		if !forwardRetryableError(err) {
 			return err
 		}
-		if s.AutoReconnect != nil && !*s.AutoReconnect {
-			return err
-		}
-		if s.AutoReconnect == nil {
+		if s.AutoReconnect == nil || !*s.AutoReconnect {
 			return err
 		}
 		select {
@@ -379,7 +379,7 @@ func (s *forwardCtx) run(ctx context.Context) error {
 }
 
 func forwardRetryableError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil {
 		return false
 	}
 	var engineErr *rstream.EngineError
