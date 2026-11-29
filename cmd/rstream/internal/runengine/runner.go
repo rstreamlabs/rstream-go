@@ -144,7 +144,7 @@ func (r *Runner) run(ctx context.Context, desired runmodel.DesiredTunnel) {
 			logger.Info("Tunnel closed")
 			return
 		}
-		if errors.Is(err, context.Canceled) {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 			logger.Info("Tunnel stopped")
 			return
 		}
@@ -179,7 +179,7 @@ func (l *retryFailureLog) Recovered(logger *slog.Logger) {
 }
 
 func retryableTunnelError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	var engineErr *rstream.EngineError

@@ -49,6 +49,10 @@ to the YAML file.
 For Docker discovery, use the complete [Compose example](../examples/run-docker/README.md).
 Its containers declare the upstream and access policy through labels.
 
+If a connection attempt times out during startup or a reconnect, the runner
+retries with backoff while it is running. For example, containers can start
+before the host network is ready. Stop the runner to cancel pending retries.
+
 ## YAML schema
 
 The runner expands environment variables before decoding the YAML. Use variables such as `${RSTREAM_TOKEN}` for scalar values.

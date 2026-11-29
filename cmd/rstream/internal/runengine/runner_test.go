@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
@@ -464,12 +465,85 @@ func TestRunnerRunOnceCreatesTunnelAndClosesOnContextCancel(t *testing.T) {
 	dialer.wait(t)
 }
 
+func TestRunnerReopensTunnelAfterTransportAttemptDeadline(t *testing.T) {
+	tunnelOpened := make(chan struct{}, 1)
+	delegate := newRunEnginePipeDialer(func(conn net.Conn) error {
+		return serveRunEngineTunnelLifecycle(conn, make(chan struct{}))
+	})
+	dialer := &flakyRunEngineDialer{
+		remaining: 1,
+		delegate:  delegate,
+		failure: errors.Join(
+			errors.New("QUIC tunnel transport failed: no recent network activity"),
+			fmt.Errorf("TLS tunnel transport failed: %w", context.DeadlineExceeded),
+		),
+	}
+	desired := runmodel.DesiredTunnel{
+		Name:    "web",
+		Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "1"},
+		Context: runmodel.ResolvedContext{Engine: "engine.example:443", Token: "token", Transport: dialer},
+		Props:   rstream.TunnelProperties{Type: rstream.TunnelTypePtr(rstream.TunnelTypeBytestream)},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == slog.MessageKey && attr.Value.String() == "Tunnel created" {
+				select {
+				case tunnelOpened <- struct{}{}:
+				default:
+				}
+			}
+			return attr
+		},
+	}))
+	h, err := New(WithLogger(logger), WithRetry(time.Millisecond, time.Millisecond)).Start(t.Context(), desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Stop() })
+	select {
+	case <-tunnelOpened:
+	case <-h.(*handle).done:
+		t.Fatal("the runner abandoned a watched tunnel after a transport attempt timed out")
+	case <-time.After(runEngineTestTimeout):
+		t.Fatal("timed out waiting for the retry to open the tunnel")
+	}
+	if err := h.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	delegate.wait(t)
+}
+
+func TestRunnerStopsAfterLifecycleDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		dialer := &lifecycleDialer{started: make(chan struct{})}
+		runner := New(WithLogger(slog.New(slog.NewTextHandler(&logs, nil))),
+			withTransportFactory(func(*config.TransportConfig) (rstream.Dialer, error) { return dialer, nil }))
+		h, err := runner.Start(ctx, runmodel.DesiredTunnel{
+			Name: "web", Context: runmodel.ResolvedContext{Engine: "engine.example:443", Token: "token"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-dialer.started
+		<-h.(*handle).done
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) || dialer.closed.Load() != 1 {
+			t.Fatalf("deadline did not end the worker cleanly: context=%v, transport closes=%d", ctx.Err(), dialer.closed.Load())
+		}
+		if strings.Contains(logs.String(), "Tunnel unavailable; retrying") {
+			t.Fatal("the runner retried after its lifecycle ended")
+		}
+	})
+}
+
 func TestRunnerRunCoalescesRetryFailuresAndLogsRecovery(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	tunnelReady := make(chan struct{})
 	delegate := newRunEnginePipeDialer(func(conn net.Conn) error { return serveRunEngineTunnelLifecycle(conn, tunnelReady) })
-	dialer := &flakyRunEngineDialer{remaining: 3, delegate: delegate}
+	dialer := &flakyRunEngineDialer{remaining: 3, delegate: delegate, failure: errors.New("temporary dial failure")}
 	desired := runmodel.DesiredTunnel{Name: "web", Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "1"}, Context: runmodel.ResolvedContext{Engine: "engine.example.com:443", Token: "token", Transport: dialer}, Props: rstream.TunnelProperties{Type: rstream.TunnelTypePtr(rstream.TunnelTypeBytestream)}}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -575,7 +649,8 @@ func TestRetryableTunnelError(t *testing.T) {
 		{name: "internal", err: &rstream.EngineError{Code: rstream.EngineErrorCodeInternal}, want: true},
 		{name: "feature unavailable", err: &rstream.EngineError{Code: rstream.EngineErrorCodeFeatureNotAvailable}},
 		{name: "unauthorized", err: &rstream.EngineError{Code: rstream.EngineErrorCodeUnauthorized}},
-		{name: "context deadline", err: context.DeadlineExceeded},
+		{name: "attempt deadline", err: context.DeadlineExceeded, want: true},
+		{name: "deadline with unauthorized Engine rejection", err: errors.Join(context.DeadlineExceeded, &rstream.EngineError{Code: rstream.EngineErrorCodeUnauthorized})},
 		{name: "nil"},
 	}
 	for _, tt := range tests {
@@ -667,6 +742,7 @@ type flakyRunEngineDialer struct {
 	mu        sync.Mutex
 	remaining int
 	delegate  *runEnginePipeDialer
+	failure   error
 }
 
 func (d *flakyRunEngineDialer) Dial(ctx context.Context, addr string, tlsConfig *tls.Config) (net.Conn, error) {
@@ -674,7 +750,7 @@ func (d *flakyRunEngineDialer) Dial(ctx context.Context, addr string, tlsConfig 
 	defer d.mu.Unlock()
 	if d.remaining > 0 {
 		d.remaining--
-		return nil, errors.New("temporary dial failure")
+		return nil, d.failure
 	}
 	return d.delegate.Dial(ctx, addr, tlsConfig)
 }
