@@ -503,3 +503,48 @@ func TestWatchReportsRecoveryAction(t *testing.T) {
 		})
 	}
 }
+
+func TestRunLoopAppliesDockerInventoryWhileProjectIsPending(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		starter := &runLoopStarter{}
+		recon := reconciler.New(ctx, starter, nil)
+		defer recon.Stop()
+		changes := make(chan error)
+		var lists atomic.Int32
+		source := &runLoopSource{
+			watchFunc: func(ctx context.Context) (<-chan error, error) {
+				go func() { <-ctx.Done(); close(changes) }()
+				return changes, nil
+			},
+			listFunc: func(context.Context) ([]runmodel.DesiredTunnel, error) {
+				switch lists.Add(1) {
+				case 1:
+					return []runmodel.DesiredTunnel{{Name: "removed"}, {Name: "stable"}}, nil
+				case 2:
+					return []runmodel.DesiredTunnel{{Name: "stable"}, {Name: "added"}}, runmodel.ErrProjectUnavailable
+				default:
+					return []runmodel.DesiredTunnel{{Name: "stable"}, {Name: "added"}, {Name: "recovered"}}, nil
+				}
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- runLoop(ctx, source, recon, true, slog.Default()) }()
+		synctest.Wait()
+		changes <- nil
+		synctest.Wait()
+		if lists.Load() != 2 || starter.activeCount("removed") != 0 || starter.activeCount("added") != 1 || starter.activeCount("recovered") != 0 {
+			t.Fatal("a pending project held back an unrelated creation or removal")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if lists.Load() != 3 || starter.startCount("stable") != 1 || starter.activeCount("recovered") != 1 {
+			t.Fatal("project retry failed to converge independently")
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}

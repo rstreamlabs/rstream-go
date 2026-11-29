@@ -102,7 +102,9 @@ var runCmd = &cobra.Command{
 			}
 			fallback = resolved
 		}
-		source, err := rundocker.NewSource(dockerSocket, dockerNetwork, fallback, lookup, dockerAllowContextLabels, slog.With("component", "run.docker"))
+		source, err := rundocker.NewSource(rundocker.Options{
+			Socket: dockerSocket, Network: dockerNetwork, Watch: watch, AllowContextLabels: dockerAllowContextLabels,
+		}, fallback, lookup, slog.With("component", "run.docker"))
 		if err != nil {
 			return err
 		}
@@ -130,20 +132,25 @@ func runLoop(ctx context.Context, source interface {
 	Watch(context.Context) (<-chan error, error)
 }, recon *reconciler.Reconciler, watch bool, logger *slog.Logger) error {
 	apply := func() error {
-		desired, err := source.List(ctx)
-		if err != nil {
-			if cause := context.Cause(ctx); cause != nil {
-				return cause
+		desired, listErr := source.List(ctx)
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if listErr != nil {
+			listErr = fmt.Errorf("load desired state: %w", listErr)
+			// A watched Docker snapshot can contain valid peers alongside an
+			// unresolved project. Apply it before scheduling the lookup retry.
+			if desired == nil || !errors.Is(listErr, runmodel.ErrProjectUnavailable) {
+				return listErr
 			}
-			return fmt.Errorf("load desired state: %w", err)
 		}
 		if err := recon.Reconcile(desired); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			return fmt.Errorf("reconcile desired state: %w", err)
+			return errors.Join(listErr, fmt.Errorf("reconcile desired state: %w", err))
 		}
-		return nil
+		return listErr
 	}
 	if !watch {
 		if err := apply(); err != nil {
@@ -203,7 +210,7 @@ func applyWatchedState(ctx context.Context, events <-chan error, logger *slog.Lo
 		if rundocker.IsPermanentAPIError(err) {
 			return err
 		}
-		if errors.Is(err, rundocker.ErrInventoryUnavailable) || errors.Is(err, errRunProjectUnavailable) {
+		if errors.Is(err, rundocker.ErrInventoryUnavailable) || errors.Is(err, runmodel.ErrProjectUnavailable) {
 			retryDelay = netretry.Jitter(backoff.Next())
 			logger.Warn("Desired state unavailable; retrying", "error", err, "retry_in", retryDelay)
 		} else {
@@ -296,8 +303,6 @@ func resolveNamedContext(cfg config.Config, env config.EnvSettings, cmd *cobra.C
 	return resolved, nil
 }
 
-var errRunProjectUnavailable = errors.New("regional project temporarily unavailable")
-
 func runProjectLookupError(err error) error {
 	var response *controlplane.APIError
 	var certificate *tls.CertificateVerificationError
@@ -313,14 +318,14 @@ func runProjectLookupError(err error) error {
 	default:
 		return err
 	}
-	return fmt.Errorf("%w: %w", errRunProjectUnavailable, err)
+	return fmt.Errorf("%w: %w", runmodel.ErrProjectUnavailable, err)
 }
 
 func resolveDockerDefaultContext(ctx context.Context, name string, lookup rundocker.ContextLookup, watch bool, logger *slog.Logger) (runmodel.ResolvedContext, error) {
 	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
 	for ctx.Err() == nil {
 		resolved, err := lookup(name)
-		if !watch || !errors.Is(err, errRunProjectUnavailable) {
+		if !watch || !errors.Is(err, runmodel.ErrProjectUnavailable) {
 			return resolved, err
 		}
 		delay := netretry.Jitter(backoff.Next())

@@ -4,6 +4,7 @@ package runmodel
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -48,6 +49,8 @@ func ParseForwardTarget(raw, defaultHost string) (ForwardTarget, error) {
 	}
 	return ForwardTarget{Host: host, Port: port}, nil
 }
+
+var ErrProjectUnavailable = errors.New("regional project temporarily unavailable")
 
 type ResolvedContext struct {
 	Name               string

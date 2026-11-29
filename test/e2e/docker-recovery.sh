@@ -212,9 +212,40 @@ test_declarative_modes() {
     compose exec -T gate rm /tmp/enabled
   done
 }
+test_docker_inventory() {
+  agent_command='-v run --docker --watch --docker-socket unix:///discovery/docker.sock'
+  compose up -d discovery
+  compose exec -T gate touch /tmp/enabled
+  start_agent
+  test_routes
+  compose stop -t 1 discovery
+  wait_for 40 discovery_unavailable
+  compose rm -sf two
+  inner run -d --name new-service --network recovery_default \
+    --env-file /fixture/upstream.env -v /fixture/services.py:/fixture/services.py:ro \
+    --label rstream.tunnel.three.forward=8080 --label rstream.tunnel.three.host=three.t.engine.test \
+    "${tags[1]}" python /fixture/services.py upstream three >/dev/null
+  inner run --rm --network none --label rstream.tunnel.transient.forward=8080 "${tags[1]}" true
+  compose exec -T probe python /fixture/services.py stable
+  compose start discovery
+  wait_for 45 compose exec -T probe python /fixture/services.py inventory
+  wait_for 10 tunnel_log recovery-two-1-two 'Tunnel removed'
+  # No lifecycle change to the workload: only its network attachment changes.
+  inner network disconnect recovery_default new-service
+  test "$(inner inspect -f '{{len .NetworkSettings.Networks}}' new-service)" = 0
+  wait_for 75 tunnel_log new-service-three 'Tunnel removed'
+  inner network connect recovery_default new-service
+  wait_for 75 compose exec -T probe python /fixture/services.py inventory
+  test "$(inner inspect -f '{{.State.StartedAt}}/{{.RestartCount}}' "$agent")" = "$started/0"
+  test "$(inner logs "$agent" 2>&1 | grep -F 'tunnel=recovery-one-1-one ' | grep -Fc 'Tunnel created')" = 1
+  if inner logs "$agent" 2>&1 | grep -F 'Tunnel created' | grep -F -- '-transient ' >/dev/null; then return 1; fi
+  echo 'Docker discovery recovered additions and deletions across a Unix socket outage, then followed network detach and reattach.'
+}
+discovery_unavailable() { inner logs "$agent" 2>&1 | grep -F 'container inventory unavailable' | grep -F '/discovery/docker.sock' >/dev/null; }
 case ${1:-all} in
-  all) test_declarative_modes; source "$root/commands.sh" ;;
+  all) test_declarative_modes; source "$root/commands.sh"; test_docker_inventory ;;
   declarative) test_declarative_modes ;;
+  discovery) test_docker_inventory ;;
   commands) source "$root/commands.sh" ;;
-  *) echo "Expected all, declarative, or commands" >&2; exit 2 ;;
+  *) echo "Expected all, declarative, commands, or discovery" >&2; exit 2 ;;
 esac

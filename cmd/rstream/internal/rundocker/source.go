@@ -25,30 +25,35 @@ func IsPermanentAPIError(err error) bool {
 
 type ContextLookup func(name string) (runmodel.ResolvedContext, error)
 
-type Source struct {
-	client             *client.Client
-	fallback           runmodel.ResolvedContext
-	lookup             ContextLookup
-	network            string
-	logger             *slog.Logger
-	allowContextLabels bool
+type Options struct {
+	Socket             string
+	Network            string
+	Watch              bool
+	AllowContextLabels bool
 }
 
-func NewSource(socket, network string, fallback runmodel.ResolvedContext, lookup ContextLookup, allowContextLabels bool, logger *slog.Logger) (*Source, error) {
+type Source struct {
+	client   *client.Client
+	fallback runmodel.ResolvedContext
+	lookup   ContextLookup
+	options  Options
+	logger   *slog.Logger
+}
+
+func NewSource(options Options, fallback runmodel.ResolvedContext, lookup ContextLookup, logger *slog.Logger) (*Source, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	cli, err := client.New(client.WithHost(socket))
+	cli, err := client.New(client.WithHost(options.Socket))
 	if err != nil {
 		return nil, err
 	}
 	return &Source{
-		client:             cli,
-		fallback:           fallback,
-		lookup:             lookup,
-		network:            network,
-		logger:             logger,
-		allowContextLabels: allowContextLabels,
+		client:   cli,
+		fallback: fallback,
+		lookup:   lookup,
+		options:  options,
+		logger:   logger,
 	}, nil
 }
 
@@ -62,51 +67,70 @@ func (s *Source) List(ctx context.Context) ([]runmodel.DesiredTunnel, error) {
 		}
 		return nil, err
 	}
+	// A successful daemon snapshot is authoritative even when a particular
+	// container cannot be published. A nil slice above denotes a failed read.
 	out := []runmodel.DesiredTunnel{}
+	var retryErr error
 	for _, c := range result.Items {
-		info := ContainerInfo{
-			ID:       c.ID,
-			Name:     containerName(c),
-			Labels:   c.Labels,
-			Networks: containerNetworks(c),
-		}
-		ctxResolved := s.fallback
-		if labelCtx := strings.TrimSpace(info.Labels["rstream.context"]); labelCtx != "" {
-			if !s.allowContextLabels {
-				return nil, fmt.Errorf("container %q uses rstream.context but Docker context labels are disabled", info.Name)
-			}
-			if s.lookup == nil {
-				return nil, fmt.Errorf("container %q requires context lookup", info.Name)
-			}
-			resolved, err := s.lookup(labelCtx)
-			if err != nil {
-				return nil, fmt.Errorf("container %q: %w", info.Name, err)
-			}
-			ctxResolved = resolved
-		} else {
-			if strings.TrimSpace(ctxResolved.Engine) == "" || !ctxResolved.HasAuthentication() {
-				return nil, fmt.Errorf("container %q requires a default context", info.Name)
-			}
-		}
-		desired, err := ParseDesiredTunnels(info, s.network, ctxResolved)
+		desired, err := s.containerTunnels(c)
 		if err != nil {
-			return nil, fmt.Errorf("container %q: %w", info.Name, err)
+			if !s.options.Watch {
+				return nil, fmt.Errorf("container %q: %w", containerName(c), err)
+			}
+			s.logger.Warn("Skipping Docker tunnels for container", "container", containerName(c), "error", err)
+			if errors.Is(err, runmodel.ErrProjectUnavailable) {
+				retryErr = errors.Join(retryErr, err)
+			}
+			continue
 		}
 		out = append(out, desired...)
 	}
 	s.logger.Info("Docker configuration loaded", "tunnels", len(out))
-	return out, nil
+	return out, retryErr
+}
+
+func (s *Source) containerTunnels(c container.Summary) ([]runmodel.DesiredTunnel, error) {
+	labelled := false
+	for key := range c.Labels {
+		if strings.HasPrefix(key, "rstream.tunnel.") {
+			labelled = true
+			break
+		}
+	}
+	if !labelled {
+		return nil, nil
+	}
+	info := ContainerInfo{ID: c.ID, Name: containerName(c), Labels: c.Labels, Networks: containerNetworks(c)}
+	ctxResolved := s.fallback
+	if labelCtx := strings.TrimSpace(c.Labels["rstream.context"]); labelCtx != "" {
+		if !s.options.AllowContextLabels {
+			return nil, errors.New("uses rstream.context but Docker context labels are disabled")
+		}
+		if s.lookup == nil {
+			return nil, errors.New("requires context lookup")
+		}
+		resolved, err := s.lookup(labelCtx)
+		if err != nil {
+			return nil, err
+		}
+		ctxResolved = resolved
+	} else if strings.TrimSpace(ctxResolved.Engine) == "" || !ctxResolved.HasAuthentication() {
+		return nil, errors.New("requires a default context")
+	}
+	return ParseDesiredTunnels(info, s.options.Network, ctxResolved)
 }
 
 func (s *Source) Watch(ctx context.Context) (<-chan error, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
 	// Bound the subscription handshake while leaving a healthy event stream open.
 	timer := time.AfterFunc(30*time.Second, cancel)
-	result := s.client.Events(streamCtx, client.EventsListOptions{Filters: make(client.Filters).Add("type", "container")})
+	result := s.client.Events(streamCtx, client.EventsListOptions{Filters: make(client.Filters).Add("type", "container", "network")})
 	timer.Stop()
 	out := make(chan error, 1)
 	go func() {
 		defer close(out)
+		refresh := time.NewTicker(time.Minute)
+		defer refresh.Stop()
 		defer func() {
 			cancel()
 			for range result.Err {
@@ -128,12 +152,16 @@ func (s *Source) Watch(ctx context.Context) (<-chan error, error) {
 				if !ok {
 					return
 				}
-				if shouldTriggerDockerEvent(msg) {
-					select {
-					case out <- nil:
-					default:
-					}
+				if !shouldTriggerDockerEvent(msg) {
+					continue
 				}
+			case <-refresh.C:
+				// Recover changes missed by an otherwise healthy event stream.
+			}
+			// One pending inventory read covers all preceding changes.
+			select {
+			case out <- nil:
+			default:
 			}
 		}
 	}()
@@ -182,14 +210,14 @@ func containerNetworks(c container.Summary) map[string]string {
 }
 
 func shouldTriggerDockerEvent(msg events.Message) bool {
+	if msg.Type == "network" {
+		return msg.Action == "connect" || msg.Action == "disconnect"
+	}
 	if msg.Type != "container" {
 		return false
 	}
-	if msg.Action == "" {
-		return false
-	}
 	switch msg.Action {
-	case "start", "stop", "die", "destroy", "rename", "update", "create", "connect", "disconnect", "pause", "unpause":
+	case "start", "stop", "die", "destroy", "rename", "update", "create", "pause", "unpause":
 		return true
 	default:
 		return false
