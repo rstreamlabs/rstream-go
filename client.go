@@ -56,6 +56,7 @@ type Config struct {
 }
 
 type ControlChannel interface {
+	// CreateTunnel waits up to 30 seconds for the Engine when ctx has no deadline.
 	CreateTunnel(ctx context.Context, props TunnelProperties) (Tunnel, error)
 	Close() error
 	Done() <-chan error
@@ -817,7 +818,8 @@ func (c *drainingProxyConn) Close() error {
 
 // Connect opens a control channel. The context bounds transport establishment
 // and the opening handshake; canceling it after success does not close the
-// returned channel. Callers must close that channel when it is no longer needed.
+// returned channel. Without a caller deadline the opening handshake has a
+// 30-second timeout. Callers must close the channel when it is no longer needed.
 func (c *Client) Connect(ctx context.Context, cfg *Config) (ControlChannel, error) {
 	if cause := context.Cause(ctx); cause != nil {
 		return nil, cause
@@ -838,6 +840,8 @@ func (c *Client) Connect(ctx context.Context, cfg *Config) (ControlChannel, erro
 	// Dial cancellation alone does not interrupt the protocol exchange on an
 	// established transport. Own cancellation until the handshake completes,
 	// then detach it before handing the connection to the channel lifecycle.
+	ctx, cancelSetup := dialSetupContext(ctx)
+	defer cancelSetup()
 	interruptDone := make(chan struct{})
 	stopInterrupt := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
@@ -1006,6 +1010,8 @@ func (c *controlChannelImpl) runLifecycleLoop(loop func()) {
 }
 
 func (c *controlChannelImpl) CreateTunnel(ctx context.Context, props TunnelProperties) (Tunnel, error) {
+	ctx, cancel := dialSetupContext(ctx)
+	defer cancel()
 	if err := validateFIPSTunnelProperties(props); err != nil {
 		return nil, err
 	}

@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"github.com/rstreamlabs/rstream-go/pb"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,4 +123,59 @@ func TestConnectContextDoesNotOwnEstablishedChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	dialer.wait(t, 1)
+}
+
+func TestSilentEngineBoundsDefaultSetupWithoutCancelingService(t *testing.T) {
+	for _, stage := range []string{"control", "tunnel"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dialer := newQueuedDialer(1)
+				dialer.enqueue(func(peer net.Conn) error {
+					reader := bufio.NewReader(peer)
+					writer := bufio.NewWriter(peer)
+					if _, err := readPbMessage(reader); err != nil {
+						return err
+					}
+					if stage == "control" {
+						_, err := readPbMessage(reader)
+						if err == nil {
+							return errors.New("unexpected control message")
+						}
+						return nil
+					}
+					if err := writePbMessage(writer, &pb.Message{Payload: &pb.Message_OpenControlChannelRsp{OpenControlChannelRsp: &pb.OpenControlChannelRsp{Payload: &pb.OpenControlChannelRsp_Ok_{Ok: &pb.OpenControlChannelRsp_Ok{ClientId: "fixture"}}}}}); err != nil {
+						return err
+					}
+					msg, err := readPbMessage(reader)
+					if err != nil || msg.GetOpenTunnelReq() == nil {
+						return errors.New("missing open tunnel request")
+					}
+					// The Engine has allocated the tunnel but its acknowledgement was lost.
+					// The owner closes this control channel before starting its next attempt.
+					msg, err = readPbMessage(reader)
+					if err != nil || msg.GetCloseControlChannelReq() == nil {
+						return errors.New("missing control close after lost acknowledgement")
+					}
+					return writePbMessage(writer, &pb.Message{Payload: &pb.Message_CloseControlChannelRsp{CloseControlChannelRsp: &pb.CloseControlChannelRsp{}}})
+				})
+				client := newTestClientWithDialer(dialer)
+				ctx := t.Context()
+				start := time.Now()
+				ch, err := client.Connect(ctx, &Config{EnableHeartbeat: BoolPtr(false)})
+				if stage == "tunnel" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = ch.CreateTunnel(ctx, TunnelProperties{Name: StringPtr("web")})
+					if closeErr := ch.Close(); closeErr != nil {
+						t.Fatal(closeErr)
+					}
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || time.Since(start) != defaultDialTimeout {
+					t.Fatalf("setup took %v, error %v, service error %v", time.Since(start), err, ctx.Err())
+				}
+				dialer.wait(t, 1)
+			})
+		})
+	}
 }
