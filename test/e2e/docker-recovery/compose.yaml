@@ -8,7 +8,7 @@ services:
     env_file: /fixture/engine.env
     networks:
       default:
-        aliases: [one.t.engine.test, two.t.engine.test]
+        aliases: [one.t.engine.test, two.t.engine.test, direct.t.engine.test]
 
   gate:
     image: ${PYTHON_IMAGE}
@@ -50,13 +50,14 @@ services:
   agent:
     image: ${CLI_IMAGE}
     user: "0"
-    command: [-v, run, --docker, --watch]
+    command: ${AGENT_COMMAND}
     restart: "no"
     environment:
       SSL_CERT_FILE: /fixture/cert.pem
       RSTREAM_ENGINE: engine.test:443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /fixture/tunnels.yaml:/fixture/tunnels.yaml:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/client.env
     healthcheck:

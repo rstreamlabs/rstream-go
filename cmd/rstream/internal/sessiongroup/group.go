@@ -16,12 +16,13 @@ type Group struct {
 	active map[uint64]io.Closer
 	nextID uint64
 	closed bool
+	done   chan struct{}
 	wg     sync.WaitGroup
 }
 
 func New(ctx context.Context) *Group {
 	sessionCtx, cancel := context.WithCancel(ctx)
-	return &Group{ctx: sessionCtx, cancel: cancel, active: make(map[uint64]io.Closer)}
+	return &Group{ctx: sessionCtx, cancel: cancel, active: make(map[uint64]io.Closer), done: make(chan struct{})}
 }
 
 func (g *Group) Start(closer io.Closer, run func(context.Context)) bool {
@@ -61,18 +62,19 @@ func (g *Group) Close() {
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
-		g.wg.Wait()
+		<-g.done
 		return
 	}
 	g.closed = true
-	g.cancel()
 	active := make([]io.Closer, 0, len(g.active))
 	for _, closer := range g.active {
 		active = append(active, closer)
 	}
 	g.mu.Unlock()
+	g.cancel()
 	for _, closer := range active {
 		_ = closer.Close()
 	}
 	g.wg.Wait()
+	close(g.done)
 }
