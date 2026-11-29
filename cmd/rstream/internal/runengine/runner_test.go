@@ -511,6 +511,53 @@ func TestRunnerReopensTunnelAfterTransportAttemptDeadline(t *testing.T) {
 	delegate.wait(t)
 }
 
+func TestRunnerReleasesUnacknowledgedTunnelBeforeReplacingIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		released := make(chan struct{})
+		online := make(chan struct{})
+		var attempts atomic.Int32
+		dialer := newRunEnginePipeDialer(func(conn net.Conn) error {
+			switch attempts.Add(1) {
+			case 1:
+				return testengine.DropOpenAcknowledgement(conn, released)
+			case 2:
+				select {
+				case <-released:
+					return testengine.ServeTunnel(conn, online)
+				default:
+					return errors.New("second session opened before releasing the first allocation")
+				}
+			default:
+				return errors.New("unexpected extra attempt")
+			}
+		})
+		runner := New(WithRetry(time.Millisecond, time.Millisecond))
+		handle, err := runner.Start(t.Context(), runmodel.DesiredTunnel{
+			Name: "web", Forward: runmodel.ForwardTarget{Host: "127.0.0.1", Port: "8080"},
+			Context: runmodel.ResolvedContext{Engine: "engine.example:443", Token: "fixture", Transport: dialer},
+			Props:   rstream.TunnelProperties{Type: rstream.TunnelTypePtr(rstream.TunnelTypeBytestream)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer handle.Stop()
+		select {
+		case <-online:
+		case <-time.After(2 * time.Minute):
+			t.Fatal("runner did not replace the unacknowledged attempt")
+		}
+		synctest.Wait()
+		dialer.wait(t)
+		if err := handle.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		dialer.wait(t)
+		if attempts.Load() != 2 {
+			t.Fatalf("attempts = %d", attempts.Load())
+		}
+	})
+}
+
 func TestRunnerStopsAfterLifecycleDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var logs bytes.Buffer

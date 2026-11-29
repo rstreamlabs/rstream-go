@@ -57,6 +57,9 @@ type Config struct {
 
 type ControlChannel interface {
 	// CreateTunnel waits up to 30 seconds for the Engine when ctx has no deadline.
+	// If the response is lost, the Engine may already have allocated the tunnel.
+	// An owner replacing that attempt can release its allocations by closing
+	// the control channel. Closing a shared channel also affects its other tunnels.
 	CreateTunnel(ctx context.Context, props TunnelProperties) (Tunnel, error)
 	Close() error
 	Done() <-chan error

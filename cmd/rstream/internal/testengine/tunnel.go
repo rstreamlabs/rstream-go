@@ -18,6 +18,16 @@ import (
 
 // ServeTunnel accepts one bytestream tunnel and acknowledges its graceful closure.
 func ServeTunnel(conn net.Conn, tunnelReady chan<- struct{}) error {
+	return serveTunnel(conn, tunnelReady, nil)
+}
+
+// DropOpenAcknowledgement allocates the requested tunnel on this control channel
+// but withholds its response until the owner releases the channel.
+func DropOpenAcknowledgement(conn net.Conn, released chan<- struct{}) error {
+	return serveTunnel(conn, nil, released)
+}
+
+func serveTunnel(conn net.Conn, tunnelReady, releaseOnClose chan<- struct{}) error {
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
 	msg, err := readMessage(reader)
@@ -45,6 +55,9 @@ func ServeTunnel(conn net.Conn, tunnelReady chan<- struct{}) error {
 	if openTunnelReq == nil {
 		return errors.New("expected OpenTunnelReq")
 	}
+	if releaseOnClose != nil {
+		return acknowledgeControlClose(reader, writer, releaseOnClose)
+	}
 	if err := writeMessage(writer, &pb.Message{Payload: &pb.Message_OpenTunnelRsp{OpenTunnelRsp: &pb.OpenTunnelRsp{
 		RequestId: openTunnelReq.RequestId,
 		Payload: &pb.OpenTunnelRsp_TunnelProperties{TunnelProperties: &pb.TunnelProperties{
@@ -67,12 +80,19 @@ func ServeTunnel(conn net.Conn, tunnelReady chan<- struct{}) error {
 	if err := writeMessage(writer, &pb.Message{Payload: &pb.Message_CloseTunnelRsp{CloseTunnelRsp: &pb.CloseTunnelRsp{TunnelId: "tun-1"}}}); err != nil {
 		return err
 	}
-	msg, err = readNonHeartbeat(reader)
+	return acknowledgeControlClose(reader, writer, nil)
+}
+
+func acknowledgeControlClose(reader *bufio.Reader, writer *bufio.Writer, released chan<- struct{}) error {
+	msg, err := readNonHeartbeat(reader)
 	if err != nil {
 		return err
 	}
 	if msg.GetCloseControlChannelReq() == nil {
 		return errors.New("expected CloseControlChannelReq")
+	}
+	if released != nil {
+		close(released)
 	}
 	return writeMessage(writer, &pb.Message{Payload: &pb.Message_CloseControlChannelRsp{CloseControlChannelRsp: &pb.CloseControlChannelRsp{}}})
 }

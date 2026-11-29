@@ -7,11 +7,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"github.com/rstreamlabs/rstream-go/pb"
 	"net"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/rstreamlabs/rstream-go/pb"
 )
 
 type handshakeTestDialer struct{ conn net.Conn }
