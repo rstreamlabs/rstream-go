@@ -39,7 +39,7 @@ func TestDockerSourceAcceptsMTLSWithoutToken(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]container.Summary{{ID: "fixture", Names: []string{"/fixture"}, Labels: labels, NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{"default": {IPAddress: netip.MustParseAddr("10.0.0.2")}}}}})
 		}))
 		t.Cleanup(server.Close)
-		source, err := NewSource("tcp://"+server.Listener.Addr().String(), "", resolved, func(string) (runmodel.ResolvedContext, error) { return resolved, nil }, true, nil)
+		source, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String(), AllowContextLabels: true}, resolved, func(string) (runmodel.ResolvedContext, error) { return resolved, nil }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestShouldTriggerDockerEventFiltersContainerLifecycle(t *testing.T) {
 		want bool
 	}{
 		{name: "start", msg: events.Message{Type: "container", Action: "start"}, want: true},
-		{name: "connect", msg: events.Message{Type: "container", Action: "connect"}, want: true},
+		{name: "connect", msg: events.Message{Type: "network", Action: "disconnect"}, want: true},
 		{name: "image ignored", msg: events.Message{Type: "image", Action: "start"}, want: false},
 		{name: "empty action ignored", msg: events.Message{Type: "container"}, want: false},
 		{name: "exec ignored", msg: events.Message{Type: "container", Action: "exec_create"}, want: false},
@@ -137,7 +137,7 @@ func TestDockerAPIDisconnectionAndInventoryClassification(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	source, err := NewSource("tcp://"+server.Listener.Addr().String(), "", runmodel.ResolvedContext{}, nil, false, nil)
+	source, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String()}, runmodel.ResolvedContext{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +175,113 @@ func TestDockerAPIDisconnectionAndInventoryClassification(t *testing.T) {
 		cancel()
 		for range changes {
 		}
+	}
+}
+
+func TestWatchListsPublishablePeersDuringContainerErrors(t *testing.T) {
+	good := container.Summary{
+		ID: "working", Labels: map[string]string{"rstream.tunnel.web.forward": "8080"},
+		NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{
+			"bridge": {IPAddress: netip.MustParseAddr("10.0.0.1")},
+		}},
+	}
+	other := func(id string, labels map[string]string) container.Summary {
+		return container.Summary{ID: id, Labels: labels, NetworkSettings: good.NetworkSettings}
+	}
+	for _, tc := range []struct {
+		name          string
+		peer          container.Summary
+		lookupErr     error
+		allowContexts bool
+		wantLookup    int
+		wantStrictErr bool
+	}{
+		{"detached", container.Summary{ID: "detached", Labels: good.Labels}, nil, false, 0, true},
+		{"invalid labels", other("invalid", map[string]string{"rstream.tunnel.web.forward": "invalid"}), nil, false, 0, true},
+		{"irrelevant container", other("unrelated", map[string]string{"rstream.context": "other"}), nil, false, 0, false},
+		{"disabled context", other("denied", map[string]string{"rstream.context": "other", "rstream.tunnel.web.forward": "8080"}), nil, false, 0, true},
+		{"unknown context", other("unknown", map[string]string{"rstream.context": "other", "rstream.tunnel.web.forward": "8080"}), errors.New("unknown context"), true, 1, true},
+		{"temporary project failure", other("pending", map[string]string{"rstream.context": "other", "rstream.tunnel.web.forward": "8080"}), runmodel.ErrProjectUnavailable, true, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("API-Version", "1.48")
+				if strings.HasSuffix(r.URL.Path, "/_ping") {
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode([]container.Summary{tc.peer, good}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			for _, watch := range []bool{false, true} {
+				calls := 0
+				lookup := func(string) (runmodel.ResolvedContext, error) {
+					calls++
+					return runmodel.ResolvedContext{}, tc.lookupErr
+				}
+				source, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String(), Watch: watch, AllowContextLabels: tc.allowContexts}, runmodel.ResolvedContext{Engine: "test:443", Token: "fixture"}, lookup, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				desired, err := source.List(t.Context())
+				if closeErr := source.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
+				if calls != tc.wantLookup {
+					t.Fatalf("watch=%t: lookups=%d", watch, calls)
+				}
+				if !watch && tc.wantStrictErr {
+					if err == nil || desired != nil {
+						t.Fatalf("one-shot returned an applicable inventory on error: %v", err)
+					}
+					continue
+				}
+				if (err != nil && !errors.Is(err, runmodel.ErrProjectUnavailable)) || errors.Is(err, runmodel.ErrProjectUnavailable) != errors.Is(tc.lookupErr, runmodel.ErrProjectUnavailable) || len(desired) != 1 || desired[0].Name != "working-web" {
+					t.Fatalf("watch=%t: expected only the working tunnel, count=%d error=%v", watch, len(desired), err)
+				}
+			}
+		})
+	}
+}
+
+func TestWatchIsolatesAmbiguousDockerTunnelNames(t *testing.T) {
+	workload := func(name, tunnel string) container.Summary {
+		return container.Summary{
+			Names: []string{"/" + name}, Labels: map[string]string{"rstream.tunnel." + tunnel + ".forward": "8080"},
+			NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{"bridge": {IPAddress: netip.MustParseAddr("10.0.0.1")}}},
+		}
+	}
+	var collision atomic.Bool
+	collision.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("API-Version", "1.48")
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		items := []container.Summary{workload("app", "blue-web"), workload("peer", "web")}
+		if collision.Load() {
+			items = append(items, workload("app-blue", "web"))
+		}
+		if err := json.NewEncoder(w).Encode(items); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	src, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String(), Watch: true}, runmodel.ResolvedContext{Engine: "test:443", Token: "fixture"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	desired, err := src.List(t.Context())
+	if err != nil || len(desired) != 1 || desired[0].Name != "peer-web" {
+		t.Fatalf("ambiguous inventory: count=%d err=%v", len(desired), err)
+	}
+	collision.Store(false)
+	desired, err = src.List(t.Context())
+	if err != nil || len(desired) != 2 || desired[0].Name != "app-blue-web" || desired[1].Name != "peer-web" {
+		t.Fatalf("resolved inventory: count=%d err=%v", len(desired), err)
 	}
 }

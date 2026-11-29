@@ -8,7 +8,7 @@ services:
     env_file: /fixture/engine.env
     networks:
       default:
-        aliases: [one.t.engine.test, two.t.engine.test]
+        aliases: [one.t.engine.test, two.t.engine.test, three.t.engine.test]
 
   gate:
     image: ${PYTHON_IMAGE}
@@ -18,6 +18,15 @@ services:
     networks:
       default:
         aliases: [engine.test]
+
+  discovery:
+    image: ${PYTHON_IMAGE}
+    network_mode: none
+    command: [python, /fixture/services.py, discovery]
+    volumes:
+      - /fixture/services.py:/fixture/services.py:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - discovery:/discovery
 
   one:
     image: ${PYTHON_IMAGE}
@@ -59,6 +68,7 @@ services:
       RSTREAM_ENGINE: engine.test:443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - discovery:/discovery:ro
       - configuration:/config:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/client.env
@@ -70,3 +80,4 @@ services:
 
 volumes:
   configuration:
+  discovery:

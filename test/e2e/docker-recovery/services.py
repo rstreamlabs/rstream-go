@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 
 
-async def network_gate():
+async def network_gate(discovery=False):
     enabled = Path("/tmp/enabled")
     sessions = set()
 
@@ -29,7 +29,7 @@ async def network_gate():
         upstream = None
         tasks = []
         try:
-            if not enabled.exists():
+            if not discovery and not enabled.exists():
                 # Consume the ClientHello without answering. The client's own
                 # TLS handshake deadline must fire before the test restores egress.
                 with open("/tmp/blocked", "a") as attempts:
@@ -41,7 +41,10 @@ async def network_gate():
                     with open("/tmp/timeouts", "a") as expired:
                         expired.write(writer.get_extra_info("peername")[0] + "\n")
                 return
-            source, upstream = await asyncio.open_connection("engine", 443)
+            if discovery:
+                source, upstream = await asyncio.open_unix_connection("/var/run/docker.sock")
+            else:
+                source, upstream = await asyncio.open_connection("engine", 443)
             sessions.add(writer)
             tasks = [asyncio.create_task(pump(reader, upstream)),
                      asyncio.create_task(pump(source, writer))]
@@ -59,6 +62,12 @@ async def network_gate():
                     with contextlib.suppress(OSError):
                         await stream.wait_closed()
 
+    if discovery:
+        path = Path("/discovery/docker.sock")
+        path.unlink(missing_ok=True)
+        async with await asyncio.start_unix_server(handle, str(path)) as server:
+            await server.serve_forever()
+        return
     async with await asyncio.start_server(handle, "0.0.0.0", 443):
         while True:
             if not enabled.exists():
@@ -151,10 +160,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "gate":
-        asyncio.run(network_gate())
+    if sys.argv[1] in ("gate", "discovery"):
+        asyncio.run(network_gate(discovery=sys.argv[1] == "discovery"))
     elif sys.argv[1] in ("direct", "replace", "remove"):
         edit_tunnels(sys.argv[1])
+    elif sys.argv[1] == "inventory":
+        check_routes(names=("one", "three"))
+        check_routes(offline=True, names=("two",))
     elif sys.argv[1] in ("stable", "removed"):
         check_routes(names=("one",))
         if sys.argv[1] == "removed":

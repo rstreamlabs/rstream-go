@@ -67,13 +67,13 @@ func TestDocumentedDockerLabelsRespectIdentitySelection(t *testing.T) {
 			t.Cleanup(server.Close)
 			fallback := runmodel.ResolvedContext{Engine: "127.0.0.1:1", Token: "synthetic-operator-token"}
 			lookups := 0
-			source, err := NewSource("tcp://"+server.Listener.Addr().String(), "", fallback, func(name string) (runmodel.ResolvedContext, error) {
+			source, err := NewSource(Options{Socket: "tcp://" + server.Listener.Addr().String(), AllowContextLabels: delegate}, fallback, func(name string) (runmodel.ResolvedContext, error) {
 				lookups++
 				if name != "prod" {
 					t.Fatalf("unexpected context %q", name)
 				}
 				return runmodel.ResolvedContext{Engine: fallback.Engine, Token: "synthetic-delegated-token"}, nil
-			}, delegate, nil)
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

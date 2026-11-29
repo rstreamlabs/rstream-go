@@ -256,15 +256,32 @@ An explicitly supplied list replaces its defaults. Omitting `cors` leaves upstre
 
 ### Recovery during outages
 
-Each declared tunnel retries a failed transport attempt while its service is running.
-A permanent Engine rejection stops that tunnel and is reported in the logs. With
-Docker watch enabled, a temporary inventory failure preserves the last successful
-inventory and schedules another read even when containers are idle. Container
-events during this delay are covered by the next full inventory. In watch mode,
-a temporary failure to resolve a named regional project also schedules a retry.
-This applies to YAML external contexts, Docker context labels and the Docker
-default context. When the event
-stream ends, the CLI reconnects and reads the entire inventory to catch changes
-that happened during disconnection. A denied Docker API request is reported to
-the caller. On SIGINT or SIGTERM the CLI cancels pending attempts and stops its
-tunnels. Use an authenticated request to each origin when checking recovery.
+Each declared tunnel retries a failed transport attempt while its service is
+running. A permanent Engine rejection stops that tunnel and is reported in the
+logs. On SIGINT or SIGTERM the CLI cancels pending attempts and stops its tunnels.
+
+Docker discovery without `--watch` reads the inventory once at startup. With
+`--watch`, container lifecycle and network attachment events trigger a full
+inventory read. The CLI also requests one read per minute to catch missed
+events. Requests coalesce while a read is pending. A temporary Docker API
+failure preserves the last successful inventory and schedules another read.
+When the event stream ends, the CLI reconnects and reads the current inventory,
+including additions, removals and changes during the outage. A denied Docker
+API request is reported to the caller.
+
+The socket must become accessible again inside the agent container. A
+single-file bind mount can retain the old socket if the host unlinks it and
+creates a new one while the container is running. Recreating the agent
+container rebinds the path. For recovery across socket replacement without
+restarting the agent, expose the socket in a dedicated directory, mount that
+directory read-only and select its socket path with `--docker-socket`.
+
+Once Docker supplies an inventory, a container needs valid tunnel labels,
+an authorized context and a resolvable target to contribute routes. If it
+loses its last address or its labels become invalid, watch mode withdraws its
+routes and continues reconciling its peers. If multiple declarations produce
+the same tunnel name, watch mode withdraws that name until it is unique.
+A later valid snapshot restores the routes. A temporary failure resolving a container's regional project
+schedules a retry while other valid containers are reconciled. Watch mode also
+retries temporary project lookups for YAML external contexts and the Docker
+default context. Use an authenticated request to each origin when checking recovery.
