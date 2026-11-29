@@ -43,6 +43,8 @@ services:
     image: ${PYTHON_IMAGE}
     command: [python, /fixture/services.py, probe]
     volumes:
+      - configuration:/config
+      - /fixture/tunnels.yaml:/fixture/base.yaml:ro
       - /fixture/services.py:/fixture/services.py:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/upstream.env
@@ -50,13 +52,14 @@ services:
   agent:
     image: ${CLI_IMAGE}
     user: "0"
-    command: [-v, run, --docker, --watch]
+    command: ${AGENT_COMMAND}
     restart: "no"
     environment:
       SSL_CERT_FILE: /fixture/cert.pem
       RSTREAM_ENGINE: engine.test:443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - configuration:/config:ro
       - /fixture/cert.pem:/fixture/cert.pem:ro
     env_file: /fixture/client.env
     healthcheck:
@@ -64,3 +67,6 @@ services:
       interval: 2s
       timeout: 5s
       retries: 2
+
+volumes:
+  configuration:

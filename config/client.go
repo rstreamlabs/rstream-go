@@ -109,6 +109,7 @@ func resolveClientRegion(ctx context.Context, resolved *Resolved) error {
 		return errors.New("managed project endpoint is required for region selection")
 	}
 	client := controlplane.NewClient(resolved.APIURL, resolved.Token, controlplane.WithHeaders(resolved.ControlPlaneHeaders))
+	defer client.CloseIdleConnections()
 	if err := client.RequireToken(); err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 """Local network fault, two distinct origins and an authenticated route probe."""
 
 import asyncio
+import base64
 import contextlib
 import http.client
 import http.server
@@ -31,12 +32,14 @@ async def network_gate():
             if not enabled.exists():
                 # Consume the ClientHello without answering. The client's own
                 # TLS handshake deadline must fire before the test restores egress.
+                with open("/tmp/blocked", "a") as attempts:
+                    attempts.write("blocked\n")
                 start = time.monotonic()
                 while await reader.read(65536):
                     pass
                 if time.monotonic() - start >= 25:
                     with open("/tmp/timeouts", "a") as expired:
-                        expired.write("expired\n")
+                        expired.write(writer.get_extra_info("peername")[0] + "\n")
                 return
             source, upstream = await asyncio.open_connection("engine", 443)
             sessions.add(writer)
@@ -64,10 +67,17 @@ async def network_gate():
             await asyncio.sleep(0.05)
 
 
-def check_routes(offline=False):
+def check_routes(offline=False, commands=False, names=("one", "two")):
     trust = ssl.create_default_context(cafile="/fixture/cert.pem")
-    for name in ("one", "two"):
+    for name in names:
         url = f"https://{name}.t.engine.test/"
+        expected = name.encode()
+        authorization = "Bearer " + os.environ["UPSTREAM_TOKEN"]
+        if commands and name == "two":
+            url += "fs/sample.txt"
+            credentials = ("rstream:" + os.environ["FILES_PASSWORD"]).encode()
+            authorization = "Basic " + base64.b64encode(credentials).decode()
+            expected = b"recovered document"
         if offline:
             # Confirm that the Engine is up, with the expected certificate.
             with socket.create_connection(("engine", 443), timeout=2) as raw:
@@ -94,11 +104,27 @@ def check_routes(offline=False):
         except urllib.error.HTTPError as err:
             if err.code not in (401, 403):
                 raise
-        token = os.environ["UPSTREAM_TOKEN"]
-        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+        req = urllib.request.Request(url, headers={"Authorization": authorization})
         with urllib.request.urlopen(req, context=trust, timeout=2) as response:
-            if response.status != 200 or response.read(256) != name.encode():
+            if response.status != 200 or response.read(256) != expected:
                 raise ValueError(f"unexpected response for {name}")
+
+
+def edit_tunnels(change):
+    # Both containers mount this Linux volume. Replacing the file here emits
+    # the same directory event as a configuration editor in the agent's mount.
+    path = Path("/config/tunnels.yaml")
+    text = path.read_text()
+    if change == "direct":
+        text = text.replace("  - name: one\n", "  - name: one\n    context: direct\n")
+        text += 'contexts:\n  direct:\n    engine: engine:443\n    token: "${RSTREAM_AUTHENTICATION_TOKEN}"\n    transport:\n      mode: tls\n      tls: {serverName: engine.test, caFile: /fixture/cert.pem}\n'
+    elif change == "replace":
+        text = text.replace("two:8080", "two:8081")
+    elif change == "remove":
+        text = text[:text.index("  - name: two")] + text[text.index("contexts:"):]
+    temp = path.with_suffix(".new")
+    temp.write_text(text)
+    temp.replace(path)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -127,8 +153,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1] == "gate":
         asyncio.run(network_gate())
-    elif sys.argv[1] in ("check", "offline"):
-        check_routes(offline=sys.argv[1] == "offline")
+    elif sys.argv[1] in ("direct", "replace", "remove"):
+        edit_tunnels(sys.argv[1])
+    elif sys.argv[1] in ("stable", "removed"):
+        check_routes(names=("one",))
+        if sys.argv[1] == "removed":
+            check_routes(offline=True, names=("two",))
+    elif sys.argv[1] in ("check", "offline", "commands"):
+        check_routes(offline=sys.argv[1] == "offline", commands=sys.argv[1] == "commands")
     else:
         port = 8080 if sys.argv[1] == "upstream" else 8090
         http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

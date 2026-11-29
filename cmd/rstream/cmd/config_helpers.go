@@ -124,6 +124,7 @@ func resolveRuntimeRegionContext(ctx context.Context, cfg config.Config, resolve
 		}
 	}
 	client := controlplane.NewClient(resolved.APIURL, token, controlplane.WithHeaders(resolved.ControlPlaneHeaders))
+	defer client.CloseIdleConnections()
 	if err := client.RequireToken(); err != nil {
 		return err
 	}

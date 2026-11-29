@@ -259,7 +259,11 @@ An explicitly supplied list replaces its defaults. Omitting `cors` leaves upstre
 Each declared tunnel retries a failed transport attempt while its service is running.
 A permanent Engine rejection stops that tunnel and is reported in the logs. With
 Docker watch enabled, a temporary inventory failure preserves the last successful
-inventory and schedules another read even when containers are idle. When the event
+inventory and schedules another read even when containers are idle. Container
+events during this delay are covered by the next full inventory. In watch mode,
+a temporary failure to resolve a named regional project also schedules a retry.
+This applies to YAML external contexts, Docker context labels and the Docker
+default context. When the event
 stream ends, the CLI reconnects and reads the entire inventory to catch changes
 that happened during disconnection. A denied Docker API request is reported to
 the caller. On SIGINT or SIGTERM the CLI cancels pending attempts and stops its

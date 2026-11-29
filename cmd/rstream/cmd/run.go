@@ -4,18 +4,23 @@ package cmd
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
-	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/netretry"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"time"
 
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/netretry"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/reconciler"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runapply"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/rundocker"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runengine"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 	"github.com/rstreamlabs/rstream-go/config"
+	"github.com/rstreamlabs/rstream-go/controlplane"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +93,10 @@ var runCmd = &cobra.Command{
 		dockerDefault, _ := cmd.Flags().GetString("docker-default-context")
 		dockerAllowContextLabels, _ := cmd.Flags().GetBool("docker-allow-context-labels")
 		if dockerDefault != "" {
-			resolved, err := lookup(dockerDefault)
+			resolved, err := resolveDockerDefaultContext(ctx, dockerDefault, lookup, watch, logger)
+			if ctx.Err() != nil {
+				return runStopError(ctx)
+			}
 			if err != nil {
 				return err
 			}
@@ -127,15 +135,13 @@ func runLoop(ctx context.Context, source interface {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			logger.Warn("Failed to load desired state", "error", err)
-			return err
+			return fmt.Errorf("load desired state: %w", err)
 		}
 		if err := recon.Reconcile(desired); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			logger.Warn("Failed to reconcile desired state", "error", err)
-			return err
+			return fmt.Errorf("reconcile desired state: %w", err)
 		}
 		return nil
 	}
@@ -163,7 +169,7 @@ func runLoop(ctx context.Context, source interface {
 			stopWatch()
 			return err
 		}
-		err = applyWatchedState(ctx, events, apply)
+		err = applyWatchedState(ctx, events, logger, apply)
 		stopWatch()
 		// The source closes its channel after its watcher has released its resources.
 		for range events {
@@ -186,40 +192,56 @@ func runLoop(ctx context.Context, source interface {
 	return runStopError(ctx)
 }
 
-func applyWatchedState(ctx context.Context, events <-chan error, apply func() error) error {
+func applyWatchedState(ctx context.Context, events <-chan error, logger *slog.Logger, apply func() error) error {
 	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
 	for ctx.Err() == nil {
-		var retry <-chan time.Time
-		var timer *time.Timer
+		var retryDelay time.Duration
 		err := apply()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		if rundocker.IsPermanentAPIError(err) {
 			return err
 		}
-		if errors.Is(err, rundocker.ErrInventoryUnavailable) {
-			timer = time.NewTimer(netretry.Jitter(backoff.Next()))
-			retry = timer.C
+		if errors.Is(err, rundocker.ErrInventoryUnavailable) || errors.Is(err, errRunProjectUnavailable) {
+			retryDelay = netretry.Jitter(backoff.Next())
+			logger.Warn("Desired state unavailable; retrying", "error", err, "retry_in", retryDelay)
 		} else {
+			if err != nil {
+				logger.Warn("Failed to apply desired state; waiting for a change", "error", err)
+			}
 			backoff.Reset()
 		}
-		var watchErr error
-		select {
-		case <-ctx.Done():
-		case err, ok := <-events:
-			if !ok {
-				watchErr = io.EOF
-			} else {
-				watchErr = err
-			}
-		case <-retry:
-		}
-		if timer != nil {
-			timer.Stop()
-		}
-		if watchErr != nil {
-			return watchErr
+		if err := waitForWatchedChange(ctx, events, retryDelay); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
+}
+
+func waitForWatchedChange(ctx context.Context, events <-chan error, retryDelay time.Duration) error {
+	var retry <-chan time.Time
+	if retryDelay > 0 {
+		timer := time.NewTimer(retryDelay)
+		defer timer.Stop()
+		retry = timer.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err, ok := <-events:
+			if !ok {
+				return io.EOF
+			}
+			// The scheduled full inventory includes all intervening changes.
+			if err != nil || retry == nil {
+				return err
+			}
+		case <-retry:
+			return nil
+		}
+	}
 }
 
 func runStopError(ctx context.Context) error {
@@ -268,8 +290,44 @@ func resolveNamedContext(cfg config.Config, env config.EnvSettings, cmd *cobra.C
 	}
 	if resolved.Region != "" {
 		if err := resolveRuntimeRegion(cmd, cfg, &resolved); err != nil {
-			return config.Resolved{}, err
+			return config.Resolved{}, runProjectLookupError(err)
 		}
 	}
 	return resolved, nil
+}
+
+var errRunProjectUnavailable = errors.New("regional project temporarily unavailable")
+
+func runProjectLookupError(err error) error {
+	var response *controlplane.APIError
+	var certificate *tls.CertificateVerificationError
+	var network *net.OpError
+	switch {
+	case errors.As(err, &response):
+		if response.StatusCode != http.StatusTooManyRequests && response.StatusCode != http.StatusRequestTimeout && response.StatusCode < 500 {
+			return err
+		}
+	case errors.As(err, &certificate):
+		return err
+	case errors.As(err, &network), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %w", errRunProjectUnavailable, err)
+}
+
+func resolveDockerDefaultContext(ctx context.Context, name string, lookup rundocker.ContextLookup, watch bool, logger *slog.Logger) (runmodel.ResolvedContext, error) {
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		resolved, err := lookup(name)
+		if !watch || !errors.Is(err, errRunProjectUnavailable) {
+			return resolved, err
+		}
+		delay := netretry.Jitter(backoff.Next())
+		logger.Warn("Docker default context lookup failed", "context", name, "error", err, "retry_in", delay)
+		if !netretry.Wait(ctx, delay) {
+			break
+		}
+	}
+	return runmodel.ResolvedContext{}, context.Cause(ctx)
 }

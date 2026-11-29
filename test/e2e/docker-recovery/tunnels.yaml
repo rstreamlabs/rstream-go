@@ -1,0 +1,14 @@
+version: 1
+tunnels:
+  - name: one
+    forward: "one:8080"
+    tunnel:
+      publish: true
+      protocol: http
+      host: one.t.engine.test
+  - name: two
+    forward: "two:8080"
+    tunnel:
+      publish: true
+      protocol: http
+      host: two.t.engine.test

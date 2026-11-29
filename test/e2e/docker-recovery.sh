@@ -24,7 +24,7 @@ outer_id=$(docker image inspect -f '{{.Id}}' "$RSTREAM_CANDIDATE_IMAGE")
 for image in "$dind_image" "$engine_image" "$python_image"; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null
 done
-cp "$root"/{compose.yaml,engine.yaml,services.py} "$fixture/"
+cp "$root"/{compose.yaml,engine.yaml,services.py,tunnels.yaml} "$fixture/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
   -subj '/CN=engine.test' -addext 'subjectAltName=DNS:engine.test,DNS:*.t.engine.test' \
   -keyout "$fixture/key.pem" -out "$fixture/cert.pem" 2>/dev/null
@@ -38,7 +38,16 @@ secret = secrets.token_hex(32)
 parts = [b64(json.dumps({"alg":"HS256","typ":"JWT"}).encode()),
          b64(json.dumps({"exp":int(time.time())+3600}).encode())]
 parts.append(b64(hmac.new(secret.encode(), ".".join(parts).encode(), hashlib.sha256).digest()))
-(root/"upstream.env").write_text("UPSTREAM_TOKEN="+secrets.token_hex(32)+"\n")
+password = secrets.token_hex(32)
+(root/"upstream.env").write_text("UPSTREAM_TOKEN="+secrets.token_hex(32)+"\nFILES_PASSWORD="+password+"\n")
+(root/"files-password").write_text(password)
+(root/"files-password").chmod(0o444)
+export = root/"export"
+export.mkdir()
+export.chmod(0o755)
+(export/"sample.txt").write_text("recovered document")
+(export/"sample.txt").chmod(0o444)
+(root/"cert.pem").chmod(0o444)
 (root/"engine.env").write_text("RSTREAM_ENGINE_AUTH__JWT__TOKEN_JWT_SECRET="+secret+"\n")
 (root/"client.env").write_text("RSTREAM_AUTHENTICATION_TOKEN="+".".join(parts)+"\n")
 PY
@@ -56,7 +65,7 @@ for pair in "engine=$engine_image" "python=$python_image" "cli=$RSTREAM_CANDIDAT
 done
 docker image save "${tags[@]}" | docker exec -i "$daemon" docker image load >/dev/null
 compose() {
-  docker exec -e "ENGINE_IMAGE=${tags[0]}" -e "PYTHON_IMAGE=${tags[1]}" -e "CLI_IMAGE=${tags[2]}" \
+  docker exec -e "AGENT_COMMAND=$agent_command" -e "ENGINE_IMAGE=${tags[0]}" -e "PYTHON_IMAGE=${tags[1]}" -e "CLI_IMAGE=${tags[2]}" \
     "$daemon" docker compose -p recovery -f /fixture/compose.yaml "$@"
 }
 wait_for() {
@@ -73,17 +82,21 @@ wait_for() {
     sleep 1
   done
 }
+agent_command='-v run --docker --watch'
 compose up -d engine gate one two probe
+compose exec -T probe cp /fixture/base.yaml /config/tunnels.yaml
 fixture_ready() {
   compose exec -T probe python -c 'import socket,ssl; socket.create_connection(("gate",443),1).close(); ctx=ssl.create_default_context(cafile="/fixture/cert.pem"); ctx.wrap_socket(socket.create_connection(("engine",443),1),server_hostname="engine.test").close()'
 }
 wait_for 40 fixture_ready
-compose up -d agent
-agent=$(compose ps -aq agent)
-started=$(inner inspect -f '{{.State.StartedAt}}' "$agent")
 loaded_id=$(inner image inspect -f '{{.Id}}' "${tags[2]}")
 echo "Testing candidate $outer_id, loaded $loaded_id"
-test "$(inner inspect -f '{{.Image}}' "$agent")" = "$loaded_id"
+start_agent() {
+  compose up -d --no-deps --force-recreate agent
+  agent=$(compose ps -aq agent)
+  started=$(inner inspect -f '{{.State.StartedAt}}' "$agent")
+  test "$(inner inspect -f '{{.Image}}' "$agent")" = "$loaded_id"
+}
 timeout_count() {
   inner logs "$agent" 2>&1 | grep -F 'QUIC tunnel transport failed:' | grep -F 'TLS tunnel transport failed:' | grep -Ec 'context deadline exceeded|i/o timeout' || true
 }
@@ -92,42 +105,116 @@ healthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == health
 unhealthy() { [[ $(inner inspect -f '{{.State.Health.Status}}' "$agent") == unhealthy ]]; }
 gate_timeouts() { [[ $(compose exec -T gate sh -c 'wc -l < /tmp/timeouts') -ge $1 ]]; }
 
+# Sample the CLI process between requests. Health probes can briefly open a
+# relay for each of the two routes, so use the lowest of three readings.
+agent_fd_count() {
+  local count lowest=0 sample
+  for sample in 1 2 3; do
+    count=$(inner exec "$agent" sh -ec 'test -d /proc/1/fd && set -- /proc/1/fd/* && echo "$#"')
+    [[ $count =~ ^[0-9]+$ ]] && (( count >= 4 )) || return 1
+    if (( lowest == 0 || count < lowest )); then lowest=$count; fi
+    if (( sample < 3 )); then sleep 1; fi
+  done
+  echo "$lowest"
+}
+
 test_routes() {
   wait_for 60 healthy
   compose exec -T probe python /fixture/services.py check
   test "$(inner inspect -f '{{.State.StartedAt}}' "$agent")" = "$started"
   test "$(inner inspect -f '{{.RestartCount}}' "$agent")" = 0
 }
-wait_for 70 both_timed_out 2
-compose exec -T gate touch /tmp/enabled
-test_routes
-echo 'Two authenticated routes recovered after startup timeout.'
-for ((cycle=1; cycle<=${RSTREAM_RECOVERY_CYCLES:-1}; cycle++)); do
-  previous=$(compose exec -T gate sh -c 'wc -l < /tmp/timeouts')
-  compose exec -T gate rm /tmp/enabled
-  wait_for 40 unhealthy
-  # Let the post-disconnect transport attempt expire before restoring access.
-  # Auto transport pins TLS after the first successful selection.
-  wait_for 90 gate_timeouts "$((previous + 2))"
+recover_routes() {
+  local restored_at=$SECONDS
   compose exec -T gate touch /tmp/enabled
   test_routes
-  echo "Two authenticated routes recovered after disconnection $cycle."
-done
-compose exec -T gate rm /tmp/enabled
-wait_for 40 unhealthy
-inner stop -t 15 "$agent" >/dev/null
-test "$(inner inspect -f '{{.State.ExitCode}}' "$agent")" = 0
-compose exec -T gate touch /tmp/enabled
-test "$(inner inspect -f '{{.State.Running}}' "$agent")" = false
-wait_for 30 compose exec -T probe python /fixture/services.py offline
-echo 'SIGTERM stopped the agent cleanly during recovery.'
+  echo "Both authenticated origins served in $((SECONDS - restored_at))s with $agent_command."
+}
+test_change_during_open() {
+  # Give the first tunnel an independent path to the same Engine. Its route
+  # must continue serving while the second control connection is blocked.
+  compose exec -T probe python /fixture/services.py direct
+  wait_for 30 tunnel_log one 'Tunnel updated'
+  wait_for 60 compose exec -T probe python /fixture/services.py stable
+  local previous
+  previous=$(compose exec -T gate sh -c 'wc -l < /tmp/blocked')
+  compose exec -T gate rm /tmp/enabled
+  wait_for 45 gate_blocked "$((previous + 1))"
+  compose exec -T probe python /fixture/services.py stable
+  compose exec -T probe python /fixture/services.py replace
+  wait_for 30 tunnel_log two 'Tunnel updated'
+  wait_for 45 gate_blocked "$((previous + 2))"
+  compose exec -T probe python /fixture/services.py stable
+  compose exec -T probe python /fixture/services.py remove
+  wait_for 30 tunnel_log two 'Tunnel removed'
+  compose exec -T gate touch /tmp/enabled
+  wait_for 45 compose exec -T probe python /fixture/services.py removed
+  test "$(inner inspect -f '{{.State.StartedAt}}/{{.RestartCount}}' "$agent")" = "$started/0"
+  echo 'An independent route served while its peer was opening, replaced and removed. Restoring egress preserved the removal.'
+}
 
-# Start an independent lifecycle with egress disabled. SIGINT must interrupt an
-# in-flight handshake, including before the first transport timeout is logged.
-compose exec -T gate rm /tmp/enabled
-inner start "$agent" >/dev/null
-wait_for 40 unhealthy
-inner kill --signal INT "$agent" >/dev/null
-stopped_cleanly() { [[ $(inner inspect -f '{{.State.Running}}/{{.State.ExitCode}}' "$agent") == false/0 ]]; }
-wait_for 15 stopped_cleanly
-echo 'SIGINT interrupted startup and the process exited cleanly.'
+gate_blocked() { [[ $(compose exec -T gate sh -c 'wc -l < /tmp/blocked') -ge $1 ]]; }
+tunnel_log() { inner logs "$agent" 2>&1 | grep -F "tunnel=$1" | grep -F "$2" >/dev/null; }
+
+test_declarative_modes() {
+  start_agent
+  wait_for 70 both_timed_out 2
+  recover_routes
+  baseline_fds=$(agent_fd_count)
+  echo "Two authenticated routes recovered after startup timeout. Agent file descriptors: $baseline_fds."
+  for ((cycle=1; cycle<=${RSTREAM_RECOVERY_CYCLES:-1}; cycle++)); do
+    previous=$(compose exec -T gate sh -c 'wc -l < /tmp/timeouts')
+    compose exec -T gate rm /tmp/enabled
+    wait_for 40 unhealthy
+    # Let the post-disconnect transport attempt expire before restoring access.
+    # Auto transport pins TLS after the first successful selection.
+    wait_for 90 gate_timeouts "$((previous + 2))"
+    recover_routes
+    current_fds=$(agent_fd_count)
+    echo "Two authenticated routes recovered after disconnection $cycle. Agent file descriptors: $current_fds (baseline $baseline_fds)."
+    if (( current_fds > baseline_fds + 2 )); then
+      echo "Agent retained more descriptors than the two transient route connections allow." >&2
+      exit 1
+    fi
+  done
+  compose exec -T gate rm /tmp/enabled
+  wait_for 40 unhealthy
+  inner stop -t 15 "$agent" >/dev/null
+  test "$(inner inspect -f '{{.State.ExitCode}}' "$agent")" = 0
+  compose exec -T gate touch /tmp/enabled
+  test "$(inner inspect -f '{{.State.Running}}' "$agent")" = false
+  wait_for 30 compose exec -T probe python /fixture/services.py offline
+  echo 'SIGTERM stopped the agent cleanly during recovery.'
+
+  # Start an independent lifecycle with egress disabled. SIGINT must interrupt an
+  # in-flight handshake, including before the first transport timeout is logged.
+  compose exec -T gate rm /tmp/enabled
+  inner start "$agent" >/dev/null
+  wait_for 40 unhealthy
+  inner kill --signal INT "$agent" >/dev/null
+  stopped_cleanly() { [[ $(inner inspect -f '{{.State.Running}}/{{.State.ExitCode}}' "$agent") == false/0 ]]; }
+  wait_for 15 stopped_cleanly
+  echo 'SIGINT interrupted startup and the process exited cleanly.'
+
+  for agent_command in '-v run --docker' '-v run --apply /config/tunnels.yaml' '-v run --apply /config/tunnels.yaml --watch'; do
+    start_agent
+    wait_for 70 both_timed_out 2
+    recover_routes
+    previous=$(compose exec -T gate sh -c 'wc -l < /tmp/timeouts')
+    compose exec -T gate rm /tmp/enabled
+    wait_for 40 unhealthy
+    wait_for 90 gate_timeouts "$((previous + 2))"
+    recover_routes
+    if [[ $agent_command == *'--apply /config/tunnels.yaml --watch' ]]; then test_change_during_open; fi
+    inner stop -t 15 "$agent" >/dev/null
+    test "$(inner inspect -f '{{.State.ExitCode}}' "$agent")" = 0
+    wait_for 30 compose exec -T probe python /fixture/services.py offline
+    compose exec -T gate rm /tmp/enabled
+  done
+}
+case ${1:-all} in
+  all) test_declarative_modes; source "$root/commands.sh" ;;
+  declarative) test_declarative_modes ;;
+  commands) source "$root/commands.sh" ;;
+  *) echo "Expected all, declarative, or commands" >&2; exit 2 ;;
+esac

@@ -262,6 +262,10 @@ func resolveInlineContext(engine, token string, transport *config.TransportConfi
 	if token == "" {
 		return runmodel.ResolvedContext{}, fmt.Errorf("token is required")
 	}
+	tlsConfig, err := config.EngineTLSConfig(transport)
+	if err != nil {
+		return runmodel.ResolvedContext{}, err
+	}
 	probe, err := config.FlattenTransportWithError(transport)
 	if err != nil {
 		return runmodel.ResolvedContext{}, err
@@ -275,6 +279,7 @@ func resolveInlineContext(engine, token string, transport *config.TransportConfi
 		Engine:          engine,
 		Token:           token,
 		TransportConfig: config.MergeTransport(nil, transport),
+		TLSClientConfig: tlsConfig,
 	}, nil
 }
 
