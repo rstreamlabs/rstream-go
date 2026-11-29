@@ -327,6 +327,7 @@ func TestDockerDefaultContextRetryPolicy(t *testing.T) {
 		{"unavailable", true, &controlplane.APIError{StatusCode: 503, Err: errors.New("outage")}, 2},
 		{"rate limited", true, &controlplane.APIError{StatusCode: 429, Err: errors.New("slow down")}, 2},
 		{"attempt deadline", true, context.DeadlineExceeded, 2},
+		{"attempt canceled with active owner", true, context.Canceled, 2},
 		{"not watching", false, context.DeadlineExceeded, 1},
 		{"forbidden", true, &controlplane.APIError{StatusCode: 403, Err: errors.New("denied")}, 1},
 		{"invalid config", true, errors.New("invalid"), 1},
