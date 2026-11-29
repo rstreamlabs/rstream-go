@@ -266,9 +266,15 @@ inventory read. The CLI also requests one read per minute to catch missed
 events. Requests coalesce while a read is pending. A temporary Docker API
 failure preserves the last successful inventory and schedules another read.
 When the event stream ends, the CLI reconnects and reads the current inventory,
-including additions, removals and changes during the outage. The socket must
-be accessible again inside the agent container. A denied Docker API request is
-reported to the caller.
+including additions, removals and changes during the outage. A denied Docker
+API request is reported to the caller.
+
+The socket must become accessible again inside the agent container. A
+single-file bind mount can retain the old socket if the host unlinks it and
+creates a new one while the container is running. Recreating the agent
+container rebinds the path. For recovery across socket replacement without
+restarting the agent, expose the socket in a dedicated directory, mount that
+directory read-only and select its socket path with `--docker-socket`.
 
 Once Docker supplies an inventory, a container needs valid tunnel labels,
 an authorized context and a resolvable target to contribute routes. If it
