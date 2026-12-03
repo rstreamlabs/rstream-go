@@ -94,7 +94,7 @@ Build a selected program with `make <directory-name>`, then use its `-h` output 
 | SCTP | [Server](sctp-echo-server) and [client](sctp-echo-client) | SCTP streams over datagram tunnels or a published DTLS endpoint. |
 | SSH | [Server](tcp-ssh-server) and [client](tcp-ssh-client) | Published TCP with SSH password authentication and explicit host-key verification. |
 | MASQUE | [Server](masque-server) and [client](masque-client) | CONNECT-UDP and CONNECT-IP in a private test tunnel. |
-| Engine API | [List tunnels](api-list-tunnels) | Engine inventory using a token or enrolled mTLS identity. |
+| Engine API | [List tunnels and clients](api-list-tunnels), [watch online tunnels](api-watch-tunnels) | List both categories with `-kind both` or follow the complete tunnel list across reconnections. |
 | TURN credentials | [Credential helper](turn-credentials) | Request short-lived relay credentials from the active context. Keep the JSON response private. |
 | CLI orchestration | [YAML](run-yaml) and [Docker labels](run-docker) | Declarative forwarding with the CLI rather than an embedded SDK. |
 
