@@ -76,6 +76,9 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 	if ctx == nil {
 		return nil, errors.New("TURN request context is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := validateTURNTTL(opts.TTL); err != nil {
 		return nil, err
 	}
@@ -91,8 +94,8 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if opts.Mode != nil && *opts.Mode == TURNCredentialModeAPP || opts.Mode == nil && turnLocalTargetAvailable(opts) {
-			return createAPPTURNCredentials(ctx, opts)
+		if result, err, handled := tryLocalAPPTURN(ctx, opts); handled {
+			return result, err
 		}
 		token, err := createTURNAppToken(opts)
 		if err != nil {
