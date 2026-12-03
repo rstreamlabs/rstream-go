@@ -201,5 +201,10 @@ tunnels and the SDK client.
 | Serve files or manage remote terminals | [Embed file sharing](../fileserver/README.md) and [WebTTY in Go](webtty/003-go-runtime.md). |
 | Restricted cryptographic distribution                                   | [FIPS profile](017-fips-140-3-profile.md).                                                                              |
 
+A trusted backend can sign a short-lived Engine token locally with
+`NewApplicationCredentials(clientID, privateKeyHex)` and
+`app.SignToken(rstream.EngineTokenGrant{ProjectID: projectID, ListTunnels: true}, time.Minute)`.
+Use the separate `controlplane.Client.CreateToken` method to delegate with a managed bearer.
+
 See the [Go API reference](https://pkg.go.dev/github.com/rstreamlabs/rstream-go)
 for exported types and methods. To diagnose an application connection, use the [Go diagnostic API](018-doctor-api.md). For CLI and Engine checks, see [Troubleshooting](https://rstream.io/docs/support/troubleshooting).
