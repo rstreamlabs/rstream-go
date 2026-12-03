@@ -888,3 +888,19 @@ func testAPIClient(server *httptest.Server, token string) *Client {
 func testAPIEngine(server *httptest.Server) string {
 	return strings.TrimPrefix(server.URL, "https://")
 }
+
+func TestLoginUsesCertificateDiscoveryWithoutBearer(t *testing.T) {
+	f := newDiscoveryFixture(t, nil, true, false)
+	f.dedicated.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/auth" || r.Header.Get("Authorization") != "" || len(r.TLS.PeerCertificates) != 1 {
+			t.Error("unexpected identity probe")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if _, err := f.client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.discoveries.Load() != 1 {
+		t.Fatal("certificate authority was not discovered")
+	}
+}

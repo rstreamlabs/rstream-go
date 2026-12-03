@@ -9,7 +9,7 @@ relay when peers cannot establish a direct path.
 ## Use a certificate with the Engine API
 
 Start with a [certificate-authenticated context](002-cli-workflow.md#authenticate-an-agent-with-mtls).
-Use the normal project Engine address. Discovery verifies the project's
+Use the normal project Engine address. On Engines serving `GET /api/auth`, `client.Login(ctx)` verifies the configured bearer or certificate, including identities without list access. Discovery verifies the project's
 HTTPS endpoint before sending credentials. If the deployment provisions the
 certificate-authenticated API URL explicitly, set `ClientOptions.MTLSAPIURL`
 to its HTTPS `/api` URL for the same project and keep certificate verification

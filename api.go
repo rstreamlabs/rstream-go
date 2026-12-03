@@ -354,19 +354,16 @@ func setQueryJSON(q url.Values, key string, value any) error {
 	return nil
 }
 
+// Login verifies the configured bearer or client certificate on the Engine authority.
 func (c *Client) Login(ctx context.Context) (*string, error) {
 	engine, err := c.getEngine()
 	if err != nil {
 		return nil, err
 	}
-	var token *string
-	if c.Token != nil {
-		token = c.Token
+	if (c.Token == nil || *c.Token == "") && !tlsConfigHasClientCertificate(c.TLSClientConfig) {
+		return nil, errors.New("engine authentication requires a token or client certificate")
 	}
-	if token == nil {
-		return nil, errors.New("no token provided")
-	}
-	if _, _, err := c.apiDo(ctx, http.MethodGet, "/auth", nil, nil, engine, token); err != nil {
+	if _, _, err := c.apiDo(ctx, http.MethodGet, "/auth", nil, nil, engine, c.Token); err != nil {
 		return nil, fmt.Errorf("login failed: %w", err)
 	}
 	return engine, nil
