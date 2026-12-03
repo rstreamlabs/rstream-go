@@ -76,6 +76,9 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 	if ctx == nil {
 		return nil, errors.New("TURN request context is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := validateTURNTTL(opts.TTL); err != nil {
 		return nil, err
 	}

@@ -27,6 +27,9 @@ func (c *Client) CreateTURNCredentials(ctx context.Context, opts CreateTURNCrede
 	if ctx == nil {
 		return nil, errors.New("TURN request context is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := fipsprofile.Unavailable("TURN support"); err != nil {
 		return nil, err
 	}
