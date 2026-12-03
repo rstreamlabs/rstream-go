@@ -195,3 +195,20 @@ func TestTURNFallbackRejectsTLSValidationAndCancellation(t *testing.T) {
 		t.Fatal("DNS unavailability prevented fallback")
 	}
 }
+
+func TestTURNEngineOnlyBearerWithDefaultAPIURL(t *testing.T) {
+	engine := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/turn-server/credentials" || r.Header.Get("Authorization") != "Bearer device" {
+			t.Error("unexpected Engine request")
+		}
+		_, _ = io.WriteString(w, turnTestAPIResponse)
+	}))
+	defer engine.Close()
+	control := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("contacted Control plane without a managed target") }))
+	defer control.Close()
+	client := testAPIClient(engine, "device")
+	defer client.Close()
+	if _, err := client.CreateTURNCredentials(t.Context(), CreateTURNCredentialsOptions{APIURL: control.URL}); err != nil {
+		t.Fatal(err)
+	}
+}

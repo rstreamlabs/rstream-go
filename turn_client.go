@@ -65,8 +65,8 @@ func (c *Client) CreateTURNCredentials(ctx context.Context, opts CreateTURNCrede
 	}
 	defer finish()
 	if application {
-		if opts.Mode != nil && *opts.Mode == TURNCredentialModeAPP || opts.Mode == nil && turnLocalTargetAvailable(opts) {
-			return createAPPTURNCredentials(ctx, opts)
+		if result, err, handled := tryLocalAPPTURN(ctx, opts); handled {
+			return result, err
 		}
 		token, tokenErr := createTURNAppToken(opts)
 		if tokenErr != nil {
@@ -94,7 +94,7 @@ func (c *Client) CreateTURNCredentials(ctx context.Context, opts CreateTURNCrede
 	if mode == TURNCredentialModePAT && turnLocalTargetAvailable(opts) {
 		return createPATTURNCredentials(opts, opts.Token, claims)
 	}
-	if strings.TrimSpace(opts.APIURL) == "" {
+	if strings.TrimSpace(opts.APIURL) == "" || strings.TrimSpace(opts.ProjectID) == "" && strings.TrimSpace(opts.ProjectEndpoint) == "" {
 		return c.createEngineTURNCredentials(ctx, opts)
 	}
 	attempt, cancelAttempt := context.WithTimeout(ctx, 5*time.Second)
