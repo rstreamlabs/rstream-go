@@ -24,7 +24,7 @@ func TestWatchInventoryRebuildsAfterDisconnect(t *testing.T) {
 			var requests atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer token" || !strings.Contains(r.URL.Query().Get("params"), "online") {
-					http.Error(w, "bad token or filter", 403)
+					http.Error(w, "bad token or filter", http.StatusForbidden)
 					return
 				}
 				number := requests.Add(1)
@@ -124,13 +124,16 @@ func TestWatchInventoryRejectsPolicyAndCancelsIdleReads(t *testing.T) {
 	for _, transport := range []string{"sse", "websocket"} {
 		t.Run(transport, func(t *testing.T) {
 			var calls atomic.Int32
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "forbidden", 403) }))
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				http.Error(w, "forbidden", http.StatusForbidden)
+			}))
 			defer server.Close()
 			client := testAPIClient(server, "token")
 			defer client.Close()
 			var status *APIError
 			err := client.WatchInventory(t.Context(), WatchInventoryOptions{Transport: transport}, func(InventorySnapshot) error { return nil })
-			if !errors.As(err, &status) || status.StatusCode != 403 || calls.Load() != 1 {
+			if !errors.As(err, &status) || status.StatusCode != http.StatusForbidden || calls.Load() != 1 {
 				t.Fatalf("err=%v calls=%d", err, calls.Load())
 			}
 		})

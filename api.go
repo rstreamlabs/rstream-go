@@ -486,7 +486,7 @@ func (c *Client) Watch(ctx context.Context, transport string, params *WatchParam
 	return c.watch(ctx, transport, params, false, handler)
 }
 
-var errWatchTimeout = errors.New("Engine watch timed out")
+var errWatchTimeout = errors.New("engine watch timed out")
 
 func (c *Client) watch(ctx context.Context, transport string, params *WatchParams, requireDelimiter bool, handler func(Event) error) error {
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -641,7 +641,7 @@ func (s *sseConn) readLine() (string, error) {
 	for {
 		part, err := s.rd.ReadSlice('\n')
 		if len(part)+line.Len()+s.buf.Len() > maxWatchEventBytes {
-			return "", errors.New("Engine watch event exceeds its size limit")
+			return "", errors.New("engine watch event exceeds its size limit")
 		}
 		line.Write(part)
 		if !errors.Is(err, bufio.ErrBufferFull) {
