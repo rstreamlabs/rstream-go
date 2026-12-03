@@ -267,6 +267,12 @@ func (r *uiRuntimeResolver) controlPlaneCredentials(cfg config.Config, runtime *
 	if apiURL == "" && runtime != nil && runtime.Resolved.Context != nil {
 		apiURL = config.NormalizeAPIURL(runtime.Resolved.Context.APIURL)
 	}
+	if apiURL == "" && runtime != nil && runtime.Resolved.Context == nil && runtime.Resolved.Engine == "" {
+		apiURL = config.NormalizeAPIURL(runtime.Resolved.APIURL)
+		if strings.TrimSpace(r.options.environment.Token) != "" {
+			return "", "", errors.New("set RSTREAM_ENGINE for this token, or select its Control plane with --api-url")
+		}
+	}
 	if apiURL == "" {
 		return "", "", errors.New("control plane is not configured for the current context; local contexts remain available")
 	}

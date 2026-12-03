@@ -525,3 +525,17 @@ func writeUIRuntimeTarget(t *testing.T, serverURL string) (string, uiTarget) {
 	}
 	return path, uiTarget{Kind: uiTargetContext, Context: contextValue}
 }
+
+func TestUIProjectDiscoveryBeforeSelectingContext(t *testing.T) {
+	cfg := config.Config{Environments: []config.Environment{{APIURL: "https://login.example", Auth: testUIInlineAuth("saved-login")}}}
+	runtime := &resolvedRuntime{Resolved: config.Resolved{APIURL: "https://login.example"}}
+	resolver := newUIRuntimeResolver("", uiRuntimeOptions{})
+	api, token, err := resolver.controlPlaneCredentials(cfg, runtime)
+	if err != nil || api != runtime.Resolved.APIURL || token != "saved-login" {
+		t.Fatalf("no-context discovery got API %q err %v", api, err)
+	}
+	resolver.options.environment.Token = "device"
+	if _, _, err := resolver.controlPlaneCredentials(cfg, runtime); err == nil {
+		t.Fatal("unscoped device token selected a Control plane")
+	}
+}

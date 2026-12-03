@@ -3,9 +3,12 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -77,7 +80,7 @@ var projectListCmd = &cobra.Command{
 }
 
 var projectUseCmd = &cobra.Command{
-	Use:          "use <project-endpoint>",
+	Use:          "use <endpoint|id|name>",
 	Short:        "Set the default context from a project",
 	SilenceUsage: true,
 	Args:         cobra.ExactArgs(1),
@@ -90,10 +93,11 @@ var projectUseCmd = &cobra.Command{
 		if err := client.RequireToken(); err != nil {
 			return err
 		}
-		if _, err := client.Identity(cmd.Context()); err != nil {
-			return mapControlPlaneError(err)
+		workspace, err := projectListWorkspaceFromFlags(cmd)
+		if err != nil {
+			return err
 		}
-		project, err := client.ResolveProjectByEndpoint(cmd.Context(), args[0])
+		project, err := resolveProjectReference(cmd.Context(), client, args[0], workspace)
 		if err != nil {
 			return mapControlPlaneError(err)
 		}
@@ -159,10 +163,11 @@ func init() {
 	projectListCmd.Flags().String("order", "", "sort order (asc, desc)")
 	projectListCmd.Flags().StringP("output", "o", "table", "output mode (table, json, yaml)")
 	projectUseCmd.Flags().SortFlags = false
+	projectUseCmd.Flags().String("workspace", "", "restrict the project selection to this workspace ID")
 	projectUseCmd.Flags().String("name", "", "context name (defaults to a derived name)")
 	projectUseCmd.Flags().StringP("output", "o", "none", "output mode (none, json, yaml)")
 	projectRenameCmd.Flags().SortFlags = false
-	projectRenameCmd.Flags().String("project-id", "", "project ID (defaults to the current context)")
+	addProjectSelectionFlags(projectRenameCmd)
 	projectRenameCmd.Flags().StringP("output", "o", "table", "output mode (table, json, yaml)")
 	rootCmd.AddCommand(projectCmd)
 }
@@ -254,6 +259,76 @@ func listProjectsParamsFromFlags(cmd *cobra.Command) (controlplane.ListProjectsP
 		params.Order = value
 	}
 	return params, sortRequested, nil
+}
+
+var (
+	projectDatabaseID    = regexp.MustCompile(`^c[a-z0-9]{24}$`)
+	projectEndpointLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+func resolveProjectReference(ctx context.Context, client *controlplane.Client, reference, workspace string) (controlplane.Project, error) {
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return controlplane.Project{}, errors.New("project reference is required")
+	}
+	if projectEndpointLabel.MatchString(reference) {
+		resolve := client.ResolveProjectByEndpoint
+		if projectDatabaseID.MatchString(reference) {
+			resolve = client.ResolveProjectByID
+		}
+		project, err := resolve(ctx, reference)
+		if err == nil {
+			if workspace != "" && project.WorkspaceID != workspace {
+				return controlplane.Project{}, fmt.Errorf("project %q is outside the selected workspace", reference)
+			}
+			return project, nil
+		}
+		var status *controlplane.APIError
+		if !errors.As(err, &status) || status.StatusCode != http.StatusNotFound {
+			return controlplane.Project{}, err
+		}
+	}
+	var matches []controlplane.Project
+	for page := 1; ; page++ {
+		params := controlplane.ListProjectsParams{Query: reference, Page: &page, PageSize: intPtr(100), Sort: "id", Order: "asc"}
+		var result controlplane.ListProjectsResponse
+		var err error
+		if workspace == "" {
+			result, err = client.ListProjects(ctx, params)
+		} else {
+			result, err = client.ListWorkspaceProjects(ctx, workspace, params)
+		}
+		if err != nil {
+			return controlplane.Project{}, err
+		}
+		for _, project := range result.Projects {
+			if workspace != "" && project.WorkspaceID != workspace {
+				continue
+			}
+			if project.ID == reference || project.Endpoint == reference {
+				return project, nil
+			}
+			if project.Name == reference {
+				matches = append(matches, project)
+			}
+		}
+		if page >= result.TotalPages || len(result.Projects) == 0 {
+			break
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return controlplane.Project{}, fmt.Errorf("project %q was not found; run rstream project list to see available projects", reference)
+	case 1:
+		return matches[0], nil
+	default:
+		options := make([]string, 0, len(matches))
+		for _, project := range matches {
+			options = append(options, fmt.Sprintf("%s (workspace %s)", project.Endpoint, project.WorkspaceID))
+		}
+		sort.Strings(options)
+		return controlplane.Project{}, fmt.Errorf("project name %q is ambiguous; use an endpoint: %s", reference, strings.Join(options, ", "))
+	}
 }
 
 func projectListWorkspaceFromFlags(cmd *cobra.Command) (string, error) {
