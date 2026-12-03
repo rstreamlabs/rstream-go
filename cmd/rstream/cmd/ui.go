@@ -10,7 +10,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/cmd/logging"
+	"github.com/rstreamlabs/rstream-go/config"
 	"github.com/spf13/cobra"
 )
 
@@ -34,10 +36,16 @@ var uiCmd = &cobra.Command{
 			return fmt.Errorf("invalid --transport %q (valid: websocket, sse)", uiTransport)
 		}
 		runtime, err := resolveRuntime(cmd, true, true)
-		if err != nil {
-			return err
+		var client *rstream.Client
+		if errors.Is(err, config.ErrEngineRequired) {
+			targetErr := err
+			runtime, err = resolveRuntime(cmd, false, false)
+			if err == nil && runtime.Resolved.Context != nil {
+				return targetErr
+			}
+		} else if err == nil {
+			client, err = newClientFromResolved(runtime.Resolved)
 		}
-		client, err := newClientFromResolved(runtime.Resolved)
 		if err != nil {
 			return err
 		}

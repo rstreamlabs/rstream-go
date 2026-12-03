@@ -1,7 +1,8 @@
 # Inspect tunnels from the terminal
 
-Select a [CLI context](002-cli-workflow.md), then run `rstream ui` to watch clients,
-tunnels and WebTTY servers. Run it in an interactive terminal. If an
+Run `rstream ui` in an interactive terminal to watch clients, tunnels and WebTTY
+servers. When you have no selected [context](002-cli-workflow.md), the picker
+opens with your saved connections or the projects available to your login. If an
 expected resource is missing, check the active context and its Engine
 permissions.
 

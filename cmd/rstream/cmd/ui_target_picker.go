@@ -79,6 +79,9 @@ func (u *uiApp) showTargetPicker() {
 		u.selectTargetPickerTarget(false)
 	})
 	picker.targets = u.resolver.initialTargets(u.runtime.Config, u.runtime)
+	if u.client == nil && len(picker.targets) == 0 {
+		picker.mode = uiTargetProject
+	}
 	picker.loading = true
 	u.targetPicker = picker
 	u.renderTargetPicker(picker)
@@ -200,7 +203,7 @@ func (u *uiApp) captureTargetPickerInput(event *tcell.EventKey) *tcell.EventKey 
 		u.app.Stop()
 		return nil
 	case tcell.KeyEscape:
-		u.closeTargetPicker()
+		u.leaveTargetPicker()
 		return nil
 	case tcell.KeyEnter:
 		u.selectTargetPickerTarget(false)
@@ -212,7 +215,7 @@ func (u *uiApp) captureTargetPickerInput(event *tcell.EventKey) *tcell.EventKey 
 	if event.Key() == tcell.KeyRune {
 		switch unicodeLower(event.Rune()) {
 		case 'q':
-			u.closeTargetPicker()
+			u.leaveTargetPicker()
 			return nil
 		case '/':
 			u.app.SetFocus(picker.filter)
@@ -276,6 +279,15 @@ func selectedTargetPickerTarget(picker *uiTargetPicker) (uiTarget, bool) {
 		return uiTarget{}, false
 	}
 	return picker.filtered[index], true
+}
+
+func (u *uiApp) leaveTargetPicker() {
+	if u.client == nil && u.runtime != nil && u.runtime.Resolved.Context == nil {
+		u.cancel()
+		u.app.Stop()
+		return
+	}
+	u.closeTargetPicker()
 }
 
 func (u *uiApp) closeTargetPicker() {
