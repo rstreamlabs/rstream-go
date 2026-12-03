@@ -21,6 +21,18 @@ automatic transport mode, an unavailable QUIC handshake can fall back to TCP
 before sending the request. A credential refusal or an already-sent request
 does not trigger fallback. The WebSocket adapter uses TLS/TCP.
 
+## Follow the current inventory
+
+`ListClients` and `ListTunnels` return the visible rows for one request.
+`WatchInventory` calls a handler with the complete selected list on each change.
+The last known rows are marked `Stale` during a reconnect. A fresh snapshot
+replaces them, including when policy hides the IDs. Pass `Clients`, `Tunnels`
+or both in `WatchInventoryOptions`. With neither filter set, both are included.
+
+The call runs until its context is canceled, the client closes or the handler
+returns an error. For individual events, use `WatchSSE` or `WatchWS` and
+`Event.InventoryChange()`. See the [online tunnel example](../examples/api-watch-tunnels).
+
 ## Request TURN credentials in Go
 
 Use a managed project with TURN enabled. Community Edition and the
