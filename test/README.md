@@ -417,10 +417,12 @@ The opt-in `integration` build tag adds direct SDK tests against a running Engin
 ```sh
 RSTREAM_GO_E2E_ENGINE=localhost:55443 \
 RSTREAM_GO_E2E_TOKEN="$RSTREAM_AUTHENTICATION_TOKEN" \
-RSTREAM_GO_E2E_TLS_INSECURE=1 \
+RSTREAM_GO_E2E_TLS_CA_FILE=/path/to/engine-ca.pem \
 go test -race -modfile=out/ice-patch/go.mod -tags integration \
-  -run '^TestRealEngine(PrivateBytestreamLivenessAndConcurrency|ControlChannelSurvivesTemporaryNetworkPartition)$' .
+  -run '^TestRealEngine(GetTunnelByID|PrivateBytestreamLivenessAndConcurrency|ControlChannelSurvivesTemporaryNetworkPartition)$' .
 ```
+
+The inventory test creates a private tunnel, looks it up by its assigned ID and checks a missing ID. Its identity needs tunnel creation and tunnel list access. Set `RSTREAM_GO_E2E_TLS_CA_FILE` for an Engine using a private CA.
 
 `RSTREAM_GO_E2E_TLS_INSECURE=1` is only for a local Engine using a generated certificate. It disables certificate verification but does not change TLS SNI routing: use the configured Engine hostname, such as `localhost`, rather than its numeric loopback address.
 
