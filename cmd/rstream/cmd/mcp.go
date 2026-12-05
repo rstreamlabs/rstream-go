@@ -940,15 +940,6 @@ func mcpListOutputSchema(key string, description string) map[string]any {
 	}, key)
 }
 
-const (
-	minMCPTURNTTLSeconds = 1
-	maxMCPTURNTTLSeconds = 3600
-)
-
-func mcpTURNTTLSchema() map[string]any {
-	return map[string]any{"type": "integer", "minimum": minMCPTURNTTLSeconds, "maximum": maxMCPTURNTTLSeconds}
-}
-
 func mcpToolOutputSchema(name string) map[string]any {
 	switch name {
 	case "rstream_auth_start":
@@ -957,15 +948,12 @@ func mcpToolOutputSchema(name string) map[string]any {
 		return mcpObjectOutputSchema(map[string]any{"authenticated": map[string]any{"type": "boolean"}, "status": mcpStringSchema("Login status."), "id": mcpStringSchema("Local auth session ID."), "next_poll_after_seconds": map[string]any{"type": "number"}, "expires_at": mcpStringSchema("Login request expiry time.")}, "authenticated", "status")
 	case "rstream_context_list":
 		return mcpListOutputSchema("contexts", "Configured local rstream contexts.")
-	case "rstream_context_get", "rstream_project_creation_options", "rstream_project_webhook_delivery_get", "rstream_project_usage", "rstream_project_plan_get", "rstream_project_turn_usage", "rstream_project_domain_create", "rstream_project_domain_get", "rstream_project_domain_delete", "rstream_project_domain_verify", "rstream_project_domain_connect", "rstream_project_tcp_address_reserve", "rstream_project_tcp_address_release", "rstream_project_settings_get", "rstream_project_settings_patch", "rstream_project_settings_reset", "rstream_local_tunnel_stop":
+	case "rstream_context_get", "rstream_project_creation_options", "rstream_project_webhook_delivery_get", "rstream_project_usage", "rstream_project_plan_get", "rstream_project_turn_usage", "rstream_project_domain_delete", "rstream_project_domain_connect", "rstream_project_tcp_address_reserve", "rstream_project_tcp_address_release", "rstream_project_settings_get", "rstream_project_settings_patch", "rstream_project_settings_reset", "rstream_local_tunnel_stop":
 		return mcpObjectOutputSchema(nil)
 	case "rstream_project_turn_credentials_create":
-		return mcpObjectOutputSchema(map[string]any{
-			"username":   mcpStringSchema("Issued TURN username."),
-			"credential": mcpStringSchema("Issued TURN password."),
-			"urls":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"ttl":        mcpTURNTTLSchema(),
-		}, "username", "credential", "urls", "ttl")
+		return mcpSharedControlPlane.TURNCredentials
+	case "rstream_project_domain_create", "rstream_project_domain_get", "rstream_project_domain_verify":
+		return mcpSharedControlPlane.ProjectDomain
 	case "rstream_project_create":
 		return map[string]any{"type": "object", "properties": map[string]any{"action": mcpStringSchema("Project creation action."), "project": map[string]any{"type": "object"}, "checkout": map[string]any{"type": "object"}}, "required": []string{"action"}, "additionalProperties": true}
 	case "rstream_project_update":

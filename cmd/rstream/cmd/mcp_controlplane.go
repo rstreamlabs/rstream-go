@@ -494,8 +494,9 @@ func mcpProjectTURNCredentialsCreate(ctx context.Context, args map[string]json.R
 	if err != nil {
 		return nil, err
 	}
-	if ttlSeconds != nil && (*ttlSeconds < minMCPTURNTTLSeconds || *ttlSeconds > maxMCPTURNTTLSeconds) {
-		return nil, fmt.Errorf("ttl_seconds must be between %d and %d", minMCPTURNTTLSeconds, maxMCPTURNTTLSeconds)
+	ttl := mcpSharedControlPlane.TURNTTL
+	if ttlSeconds != nil && (*ttlSeconds < ttl.Minimum || *ttlSeconds > ttl.Maximum) {
+		return nil, fmt.Errorf("ttl_seconds must be between %d and %d", ttl.Minimum, ttl.Maximum)
 	}
 	request := controlplane.CreateTURNCredentialsRequest{TTLSeconds: ttlSeconds}
 	var credentials controlplane.TURNCredentials
