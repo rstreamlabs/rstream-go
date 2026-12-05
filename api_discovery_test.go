@@ -292,3 +292,17 @@ func TestDiscoveryCacheLifetimeAndURLValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestEngineOpenAPIURLUsesTheOrdinaryHTTPSAuthority(t *testing.T) {
+	for _, value := range []string{"EDGE.example.test:8443", "https://edge.example.test:8443/api/"} {
+		url, err := EngineOpenAPIURL(value)
+		if err != nil || url != "https://edge.example.test:8443/api/openapi.json" {
+			t.Fatalf("EngineOpenAPIURL(%q) = %q, %v", value, url, err)
+		}
+	}
+	for _, value := range []string{"http://edge.example.test", "https://name:secret@edge.example.test", "https://edge.example.test?token=secret"} {
+		if url, err := EngineOpenAPIURL(value); err == nil || url != "" {
+			t.Fatal("invalid authority produced a discovery URL")
+		}
+	}
+}
