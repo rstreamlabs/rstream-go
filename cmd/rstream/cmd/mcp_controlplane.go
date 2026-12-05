@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/config"
 	"github.com/rstreamlabs/rstream-go/controlplane"
 )
@@ -101,9 +103,15 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 	if cfg.Defaults.Context != nil {
 		defaultContext = cfg.Defaults.Context.Name
 	}
-	payload := map[string]any{"config_path": path, "default_context": defaultContext, "selected_context": mcpSelectedContextName(cfg), "contexts": len(cfg.Contexts), "agent_guidance": mcpAgentGuidance()}
+	contracts := map[string]string{
+		"engine_reference": config.DefaultAPIURL() + "/api/engine/openapi.json",
+	}
+	payload := map[string]any{"config_path": path, "default_context": defaultContext, "selected_context": mcpSelectedContextName(cfg), "contexts": len(cfg.Contexts), "agent_guidance": mcpAgentGuidance(), "api_contracts": contracts}
 	if controlErr == nil {
 		payload["api_url"] = controlRuntime.Resolved.APIURL
+		if endpoint := controlPlaneOpenAPIURL(controlRuntime.Resolved.APIURL); endpoint != "" {
+			contracts["control_plane_openapi"] = endpoint
+		}
 		payload["has_login_token"] = controlRuntime.Resolved.Token != ""
 	} else {
 		payload["control_plane_error"] = controlErr.Error()
@@ -121,6 +129,9 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 		return mcpJSONResult(payload, false)
 	}
 	payload["engine"] = runtime.Resolved.Engine
+	if endpoint, err := rstream.EngineOpenAPIURL(runtime.Resolved.Engine); err == nil {
+		contracts["engine_openapi"] = endpoint
+	}
 	payload["has_token"] = runtime.Resolved.Token != ""
 	payload["ready"] = runtime.Resolved.Token != "" && runtime.Resolved.Engine != ""
 	if runtime.Resolved.Token == "" {
@@ -134,6 +145,14 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 		payload["project_endpoint"] = runtime.Resolved.Context.ProjectEndpoint
 	}
 	return mcpJSONResult(payload, false)
+}
+
+func controlPlaneOpenAPIURL(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return ""
+	}
+	return u.JoinPath("api", "openapi.json").String()
 }
 
 func mcpAgentGuidance() map[string]any {
@@ -474,6 +493,9 @@ func mcpProjectTURNCredentialsCreate(ctx context.Context, args map[string]json.R
 	ttlSeconds, err := mcpOptionalIntArg(args, "ttl_seconds")
 	if err != nil {
 		return nil, err
+	}
+	if ttlSeconds != nil && (*ttlSeconds < minMCPTURNTTLSeconds || *ttlSeconds > maxMCPTURNTTLSeconds) {
+		return nil, fmt.Errorf("ttl_seconds must be between %d and %d", minMCPTURNTTLSeconds, maxMCPTURNTTLSeconds)
 	}
 	request := controlplane.CreateTURNCredentialsRequest{TTLSeconds: ttlSeconds}
 	var credentials controlplane.TURNCredentials
