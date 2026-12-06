@@ -350,6 +350,14 @@ func serveMCPWithHandler(ctx context.Context, input io.Reader, output io.Writer,
 				}
 				continue
 			}
+			if result.Envelope.Message.Method == "ping" {
+				registry.complete(key)
+				requestCancel()
+				if err := writer.write(serverCtx, mcpPingResponse(result.Envelope.Message.ID), result.Envelope.Framing); err != nil {
+					return finish(err, true)
+				}
+				continue
+			}
 			job := mcpRequestJob{Context: requestCtx, Cancel: requestCancel, Key: key, Message: result.Envelope.Message, Framing: result.Envelope.Framing}
 			select {
 			case jobs <- job:
@@ -633,6 +641,10 @@ func writeMCPResponseWithFraming(output io.Writer, response mcpResponse, framing
 	_, err = output.Write(payload)
 	return err
 }
+func mcpPingResponse(id json.RawMessage) mcpResponse {
+	return mcpResponse{JSONRPC: "2.0", ID: id, Result: struct{}{}}
+}
+
 func handleMCPMessage(ctx context.Context, message mcpMessage) mcpResponse {
 	response := mcpResponse{JSONRPC: "2.0", ID: message.ID}
 	if protocolErr := validateMCPMessage(message); protocolErr != nil {
@@ -641,6 +653,8 @@ func handleMCPMessage(ctx context.Context, message mcpMessage) mcpResponse {
 		return response
 	}
 	switch message.Method {
+	case "ping":
+		return mcpPingResponse(message.ID)
 	case "initialize":
 		if !validMCPInitializeParams(message.Params) {
 			response.Error = &mcpError{Code: -32602, Message: mcpErrorMessage(-32602)}

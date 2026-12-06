@@ -92,6 +92,45 @@ func TestMCPHTTPHandlerRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestMCPHTTPProtocolVersionAndPing(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		versions []string
+		status   int
+	}{
+		{"negotiated", []string{mcpProtocolVersion}, http.StatusOK},
+		{"legacy without header", nil, http.StatusOK},
+		{"unsupported", []string{"2026-07-28"}, http.StatusBadRequest},
+		{"ambiguous", []string{mcpProtocolVersion, "2026-07-28"}, http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, mcpHTTPPath, strings.NewReader(`{"jsonrpc":"2.0","id":"probe","method":"ping"}`))
+			for _, version := range tt.versions {
+				req.Header.Add("MCP-Protocol-Version", version)
+			}
+			rec := httptest.NewRecorder()
+			newMCPHTTPHandler(nil).ServeHTTP(rec, req)
+			var reply struct {
+				ID     string          `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *mcpError       `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tt.status || reply.ID != "probe" {
+				t.Fatalf("status %d, response %s", rec.Code, rec.Body.String())
+			}
+			if tt.status == http.StatusOK && (string(reply.Result) != "{}" || reply.Error != nil) {
+				t.Fatalf("unexpected ping response: %s", rec.Body.String())
+			}
+			if tt.status == http.StatusBadRequest && (reply.Error == nil || reply.Error.Code != -32600) {
+				t.Fatalf("expected a protocol-version rejection: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestServeMCPHTTPCancellationJoinsShutdownWatcher(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
