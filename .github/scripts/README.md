@@ -11,6 +11,8 @@ requesting the `stable-release` approval. To rerun promotion, use the candidate
 run ID. For an npm-only recovery, select `npm_only` with that same candidate.
 The full promotion verifies the native package API downloads before publishing the npm wrapper. An npm-only recovery checks the public downloads selected by the installer against the retained native archives. An existing package version must match the retained archive.
 
+MCP publication reads the version-specific Registry endpoint before and after publishing. An existing version must match the release manifest's server name, version and package descriptors.
+
 When a client changes the wire protocol in `pb/rstream.proto`, verify against the
 Engine version it requires. Release the Engine first if it must understand the
 new client protocol. Confirm that the tagged CLI opens a control channel with
