@@ -45,10 +45,11 @@ notes() {
 original=$'### Changes\r\n\r\nKeep `$input` and **links**.\r\n'
 initial=$(jq -n --arg body "$original" '{tag_name:"v1.2.3",body:$body}' | notes)
 [[ "$initial" == "$original"* ]]
-[[ "$initial" == *'- [ ] Submit `rstream.rstream` v1.2.3 to Microsoft'* ]]
-[[ "$initial" == *'- [ ] Verify this exact version in the default `winget` source.'* ]]
+pending="- [ ] Submit \`rstream.rstream\` v1.2.3 to Microsoft and link the pull request here."
+[[ "$initial" == *"$pending"* ]]
+[[ "$initial" == *"- [ ] Verify this exact version in the default \`winget\` source."* ]]
 [[ "$initial" == *"$guide"* ]]
-submitted=$(sed 's/^- \[ \] Submit .*/- [x] Submitted via Microsoft PR./' <<<"$initial")
+submitted=${initial/"$pending"/"- [x] Submitted via Microsoft PR."}
 [[ "$submitted" != "$initial" ]]
 retried=$(jq -n --arg body "$submitted" '{tag_name:"v1.2.3",body:$body}' | notes)
 [[ "$retried" == "$submitted" ]]
