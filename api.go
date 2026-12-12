@@ -446,19 +446,29 @@ func (c *Client) ListTunnels(ctx context.Context, params *ListTunnelsParams) (*L
 	return &out, nil
 }
 
+// GetTunnel returns the visible properties of the tunnel with the given ID.
+// An empty result, including a tunnel outside the list scope, yields a 404 APIError.
 func (c *Client) GetTunnel(ctx context.Context, id string) (*TunnelProperties, error) {
+	id = strings.TrimSpace(id)
 	if id == "" {
-		return nil, fmt.Errorf("ID is required")
+		return nil, fmt.Errorf("tunnel ID is required")
 	}
-	b, _, err := c.apiDo(ctx, http.MethodGet, "/tunnels/"+url.PathEscape(id), nil, nil, nil, nil)
+	limit := 1
+	rows, err := c.ListTunnels(ctx, &ListTunnelsParams{Filters: &ListTunnelsFilters{ID: &id}, Limit: &limit})
 	if err != nil {
 		return nil, err
 	}
-	var t TunnelProperties
-	if err := json.Unmarshal(b, &t); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	if *rows == nil {
+		return nil, errors.New("expected a tunnel inventory array")
 	}
-	return &t, nil
+	if len(*rows) == 0 {
+		return nil, &APIError{StatusCode: http.StatusNotFound, Method: http.MethodGet, Path: "/tunnels", Message: "tunnel not found"}
+	}
+	tunnel := &(*rows)[0].TunnelProperties
+	if len(*rows) != 1 || (tunnel.ID != nil && *tunnel.ID != id) {
+		return nil, errors.New("unexpected result for tunnel ID filter")
+	}
+	return tunnel, nil
 }
 
 type eventConn interface {

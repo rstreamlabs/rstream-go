@@ -1,7 +1,8 @@
 # Inspect tunnels from the terminal
 
-Select a [CLI context](002-cli-workflow.md), then run `rstream ui` to watch clients,
-tunnels and WebTTY servers. Run it in an interactive terminal. If an
+Run `rstream ui` in an interactive terminal to watch clients, tunnels and WebTTY
+servers. When you have no selected [context](002-cli-workflow.md), the picker
+opens with your saved connections or the projects available to your login. If an
 expected resource is missing, check the active context and its Engine
 permissions.
 
@@ -24,12 +25,14 @@ context the UI is using and which context is saved for future commands.
 | `d` | Use the selection and save it as the default context. |
 | `/` | Search the active list. |
 | `r` | Refresh projects from the active Control plane. |
+| `e` | Read a refresh error or warning. Press `Esc` to return to the list. |
 | `Esc` | Return to the inventory. |
 
 Local contexts are available without Control plane access. Project discovery
 uses the active context's Control plane unless you select one with `--api-url`
-or `RSTREAM_API_URL`. The UI can still list local contexts when the remote
-project request fails.
+or `RSTREAM_API_URL`. If prompted, run `rstream login` and refresh with `r`.
+After a temporary failure, the last known projects remain visible but cannot
+be selected until the refresh succeeds.
 
 `--context` and `RSTREAM_CONTEXT` select the initial context. You can switch
 inside the UI. A saved default applies to future commands that have no explicit

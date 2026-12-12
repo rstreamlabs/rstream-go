@@ -199,7 +199,7 @@ func init() {
 	projectTCPAddressCmd.AddCommand(projectTCPAddressListCmd, projectTCPAddressReserveCmd, projectTCPAddressReleaseCmd)
 	for _, command := range []*cobra.Command{projectDomainListCmd, projectDomainAddCmd, projectDomainRemoveCmd, projectDomainVerifyCmd, projectTCPAddressListCmd, projectTCPAddressReserveCmd, projectTCPAddressReleaseCmd} {
 		command.Flags().SortFlags = false
-		command.Flags().String("project-id", "", "project ID (defaults to the current context)")
+		addProjectSelectionFlags(command)
 		command.Flags().StringP("output", "o", "table", "output mode (table, json, yaml)")
 	}
 	projectDomainAddCmd.Flags().String("kind", "hostname", "domain kind (hostname, wildcard)")
@@ -245,6 +245,12 @@ func newProjectDomainCreateRequest(hostname string, kindValue string, validation
 	return controlplane.CreateProjectDomainRequest{Hostname: hostname, Kind: kind, CertificateValidation: validation}, nil
 }
 
+func addProjectSelectionFlags(cmd *cobra.Command) {
+	cmd.Flags().String("project-id", "", "project ID (defaults to the current context)")
+	cmd.Flags().String("project", "", "project endpoint, ID or exact name")
+	cmd.MarkFlagsMutuallyExclusive("project", "project-id")
+}
+
 func projectResourceClient(cmd *cobra.Command) (*controlplane.Client, string, error) {
 	runtime, err := resolveRuntime(cmd, false, true)
 	if err != nil {
@@ -256,11 +262,22 @@ func projectResourceClient(cmd *cobra.Command) (*controlplane.Client, string, er
 	}
 	projectID, _ := cmd.Flags().GetString("project-id")
 	projectID = strings.TrimSpace(projectID)
-	if projectID != "" {
+	if cmd.Flags().Changed("project-id") {
+		if projectID == "" {
+			return nil, "", errors.New("--project-id requires a project ID")
+		}
 		return client, projectID, nil
 	}
+	if cmd.Flags().Changed("project") {
+		reference, _ := cmd.Flags().GetString("project")
+		project, err := resolveProjectReference(cmd.Context(), client, reference, "")
+		if err != nil {
+			return nil, "", mapControlPlaneError(err)
+		}
+		return client, project.ID, nil
+	}
 	if runtime.Resolved.Context == nil || strings.TrimSpace(runtime.Resolved.Context.ProjectEndpoint) == "" {
-		return nil, "", errors.New("project is required (select a project context or pass --project-id)")
+		return nil, "", errors.New("project is required (select a project context or pass --project or --project-id)")
 	}
 	project, err := client.ResolveProjectByEndpoint(cmd.Context(), runtime.Resolved.Context.ProjectEndpoint)
 	if err != nil {
