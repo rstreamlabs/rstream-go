@@ -30,7 +30,9 @@ type TURNCredentials = controlplane.TURNCredentials
 type TURNCredentialMode string
 
 const (
-	TURNCredentialModeAuto   TURNCredentialMode = "auto"
+	TURNCredentialModeAuto TURNCredentialMode = "auto"
+	// TURNCredentialModeLocal requires complete relay inputs and never contacts a keyring or issuer.
+	TURNCredentialModeLocal  TURNCredentialMode = "local"
 	TURNCredentialModeAPI    TURNCredentialMode = "api"
 	TURNCredentialModeEngine TURNCredentialMode = "engine"
 	TURNCredentialModePAT    TURNCredentialMode = "pat"
@@ -61,7 +63,7 @@ type CreateTURNCredentialsOptions struct {
 }
 
 type turnTokenClaims struct {
-	AllPermissions      bool     `json:"-"`
+	AllowsRelay         bool     `json:"-"`
 	Type                string   `json:"type"`
 	TokenEndpoint       string   `json:"token_endpoint,omitempty"`
 	LegacyTokenEndpoint string   `json:"tokendpoint,omitempty"`
@@ -75,6 +77,9 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 	}
 	if ctx == nil {
 		return nil, errors.New("TURN request context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err := validateTURNTTL(opts.TTL); err != nil {
 		return nil, err
@@ -91,8 +96,8 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if opts.Mode != nil && *opts.Mode == TURNCredentialModeAPP || opts.Mode == nil && turnLocalTargetAvailable(opts) {
-			return createAPPTURNCredentials(ctx, opts)
+		if result, err, handled := tryLocalAPPTURN(ctx, opts); handled {
+			return result, err
 		}
 		token, err := createTURNAppToken(opts)
 		if err != nil {
@@ -117,7 +122,7 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 func createAPITURNCredentials(ctx context.Context, opts CreateTURNCredentialsOptions, token string) (*TURNCredentials, error) {
 	apiURL := strings.TrimSpace(opts.APIURL)
 	if apiURL == "" {
-		return nil, errors.New("API URL is required for TURN API mode")
+		return nil, errors.New("set a Control plane API URL to request TURN credentials from that issuer")
 	}
 	projectID := strings.TrimSpace(opts.ProjectID)
 	projectEndpoint := strings.TrimSpace(opts.ProjectEndpoint)
@@ -214,7 +219,7 @@ func resolveTURNCredentialMode(token string, requested *TURNCredentialMode) (TUR
 		switch *requested {
 		case TURNCredentialModeAPI:
 			return TURNCredentialModeAPI, turnTokenClaims{}, nil
-		case TURNCredentialModePAT:
+		case TURNCredentialModePAT, TURNCredentialModeLocal:
 			claims, err := parseTURNTokenClaims(token)
 			if err != nil {
 				return "", turnTokenClaims{}, err
@@ -237,10 +242,22 @@ func resolveTURNCredentialMode(token string, requested *TURNCredentialMode) (TUR
 		}
 		return TURNCredentialModeAPI, turnTokenClaims{}, nil
 	}
-	if claims.Type == "pat" && claims.TokenEndpoint != "" && claims.ExpiresAt != nil && (claims.AllPermissions || slices.Contains(claims.Permissions, "turn.relay.allocate")) {
+	if claims.Type == "pat" && claims.TokenEndpoint != "" && claims.ExpiresAt != nil && claims.AllowsRelay {
 		return TURNCredentialModePAT, claims, nil
 	}
 	return TURNCredentialModeAPI, claims, nil
+}
+
+func hasTURNAllocationHint(encoded string) bool {
+	if len(encoded) > 4096 {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	var header map[string]json.RawMessage
+	return json.Unmarshal(raw, &header) == nil && string(header["rstream_turn_relay_allocate"]) == "true"
 }
 
 func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
@@ -262,7 +279,11 @@ func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
 	if err := json.Unmarshal(payload, &rawClaims); err != nil {
 		return turnTokenClaims{}, errors.New("invalid token format")
 	}
-	claims.AllPermissions = strings.TrimSpace(string(rawClaims.Permissions)) == "null"
+	// The relay checks current permissions. The issuance hint only selects a
+	// derivation method when the PAT has no embedded permissions list.
+	claims.AllowsRelay = string(rawClaims.Permissions) == "null" ||
+		slices.Contains(claims.Permissions, "turn.relay.allocate") ||
+		(rawClaims.Permissions == nil && len(parts) == 3 && hasTURNAllocationHint(parts[0]))
 	if claims.TokenEndpoint != "" && claims.LegacyTokenEndpoint != "" && claims.TokenEndpoint != claims.LegacyTokenEndpoint {
 		return turnTokenClaims{}, errTURNEndpointConflict
 	}

@@ -67,12 +67,20 @@ credentials, err := config.CreateTURNCredentialsFromEnv(ctx, config.TURNCredenti
 | Eligible personal access token or application identity with relay coordinates | Automatic mode derives credentials locally. A token needs allocation rights, a reference and a valid expiry. |
 | Other token or application identity with a Control plane URL | The config helper asks the Control plane with a project ID or endpoint. Engine fallback requires a project endpoint and applies to connection or DNS failures, timeouts and HTTP 502, 503 or 504. Authorization, certificate and quota failures stop the request. |
 | Enrolled client certificate | The client asks its discovered Engine HTTPS API. |
-| Programmatic client configured with an Engine only | The client asks the Engine directly. |
+| Engine address without a managed project or an associated Control plane URL | The client asks the Engine directly, including when a default Control plane URL is set. |
+| Explicit `local` mode | Derives credentials offline using a PAT or application key. Application derivation requires `TURNServerPublicKeyHex`. Missing inputs return an error before any network request. |
 | Explicit `api`, `engine`, `pat` or `app` mode | The specified issuer or derivation method is used. Local application derivation uses the client ID, PKCS#8 DER-hex secret and a relay realm key. |
 
+A token supplied directly or through `RSTREAM_AUTHENTICATION_TOKEN` does
+not inherit a saved login’s Control plane URL. Set `APIURL` or
+`RSTREAM_API_URL` to authorize that destination in automatic mode.
+
 Automatic API issuance has a ten-second total budget by default, with up to
-five seconds for the Control plane. The config helper uses the configured
-Control plane when present.
+five seconds for the Control plane. If the public keyring is temporarily unavailable, automatic APP mode can obtain issued credentials. An explicit relay public key keeps local APP derivation offline.
+
+Automatic mode can use an expiring PAT locally when the token indicates
+`turn.relay.allocate`. For older tokens without that information, it asks
+an issuer. The relay checks the current permissions in both cases.
 
 Use a whole-second duration between one second and one hour for the request (default ten
 minutes). Go returns the effective `TTL` in seconds with the relay URLs, username

@@ -79,11 +79,14 @@ type Resolved struct {
 	// includes plaintext credentials and is not an authentication credential.
 	CredentialID string
 	mtlsSource   *MTLS
+	// managedToken binds the resolved bearer to this Control plane for automatic issuance.
+	managedToken bool
 }
 
 func Resolve(input ResolveInput) (Resolved, error) {
 	cfg := input.Config
 	apiURLExplicit := NormalizeAPIURL(firstNonEmpty(input.FlagAPIURL, input.EnvAPIURL))
+	explicitTarget := apiURLExplicit != ""
 	contextName := firstNonEmpty(input.FlagContext, input.EnvContext)
 	if !input.IgnoreDefaultContext && contextName == "" && cfg.Defaults.Context != nil {
 		contextName = cfg.Defaults.Context.Name
@@ -229,7 +232,12 @@ func Resolve(input ResolveInput) (Resolved, error) {
 			mtlsSource = auth.MTLS
 		}
 	}
+	// An overriding bearer does not inherit the saved identity's issuer.
+	// A stored login can still be used without selecting a project.
+	storedToken := firstNonEmpty(input.FlagToken, input.EnvToken) == ""
+	linked := apiURLExplicit != "" || env != nil
 	return Resolved{
+		managedToken:        token != "" && (explicitTarget || storedToken && linked),
 		APIURL:              apiURL,
 		ContextName:         contextName,
 		Environment:         env,
