@@ -37,3 +37,21 @@ if grep -F 'release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE
   printf 'Draft release lookup must not use the published-only tag endpoint.\n' >&2
   exit 1
 fi
+notes_filter="${repo_root}/.github/scripts/winget-release-notes.jq"
+guide=https://example.com/winget
+notes() {
+  jq -er --arg guide "$guide" -f "$notes_filter"
+}
+original=$'### Changes\r\n\r\nKeep `$input` and **links**.\r\n'
+initial=$(jq -n --arg body "$original" '{tag_name:"v1.2.3",body:$body}' | notes)
+[[ "$initial" == "$original"* ]]
+pending="- [ ] Submit \`rstream.rstream\` v1.2.3 to Microsoft and link the pull request here."
+[[ "$initial" == *"$pending"* ]]
+[[ "$initial" == *"- [ ] Verify this exact version in the default \`winget\` source."* ]]
+[[ "$initial" == *"$guide"* ]]
+submitted=${initial/"$pending"/"- [x] Submitted via Microsoft PR."}
+[[ "$submitted" != "$initial" ]]
+retried=$(jq -n --arg body "$submitted" '{tag_name:"v1.2.3",body:$body}' | notes)
+[[ "$retried" == "$submitted" ]]
+empty=$(jq -n '{tag_name:"v1.2.3",body:null}' | notes)
+[[ "$empty" == '<!-- rstream-winget -->'* ]]

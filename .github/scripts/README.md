@@ -11,6 +11,8 @@ requesting the `stable-release` approval. To rerun promotion, use the candidate
 run ID. For an npm-only recovery, select `npm_only` with that same candidate.
 The full promotion verifies the native package API downloads before publishing the npm wrapper. An npm-only recovery checks the public downloads selected by the installer against the retained native archives. An existing package version must match the retained archive.
 
+MCP publication reads the version-specific Registry endpoint before and after publishing. An existing version must match the release manifest's server name, version and package descriptors.
+
 When a client changes the wire protocol in `pb/rstream.proto`, verify against the
 Engine version it requires. Release the Engine first if it must understand the
 new client protocol. Confirm that the tagged CLI opens a control channel with
@@ -32,10 +34,18 @@ Configure these in the release repository before using the affected build or pro
 
 The hosted fallback source and Microsoft’s community repository are separate distribution channels. After the stable Windows x64 and arm64 archives are published, prepare a matching manifest directory for `microsoft/winget-pkgs`.
 
-Validate the version, archive checksums and ZIP contents, then submit the version directory as a pull request to the community repository. The public install command uses that channel:
+Stable promotion adds a **WinGet Community Repository** checklist to the GitHub release notes. The release maintainer updates those two entries as the submission progresses.
 
-```powershell
-winget install --id rstream.rstream --exact --source winget
-```
+1. Validate the version, archive checksums and ZIP contents for x64 and arm64. Submit the version directory as a pull request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). Check the first box on the release and replace the submission instruction with the pull request link. If Microsoft requests changes, use that link to follow the same submission.
+2. After Microsoft merges the manifests, refresh its default community source on Windows and look up the exact release version:
 
-A published fallback manifest does not imply acceptance by Microsoft. See the [Windows installation guide](https://rstream.io/docs/getting-started/installation/windows) for end-user installation paths.
+   ```powershell
+   $version = Read-Host "Release version without the leading v"
+   winget source list --name winget
+   winget source update --name winget
+   winget show --id rstream.rstream --exact --version $version --source winget
+   ```
+
+   Confirm the source argument is `https://cdn.winget.microsoft.com/cache`. When the lookup returns that exact package and version, check the second box and record the verification date in UTC. Keep the second box open while the version is missing or the lookup is unavailable.
+
+The public install command is `winget install --id rstream.rstream --exact --source winget`. See the [Windows installation guide](https://rstream.io/docs/getting-started/installation/windows) for end-user installation paths.
