@@ -13,11 +13,9 @@
 ### Bug Fixes
 
 * **ci:** verify the exact published MCP server version ([4260a98](https://github.com/rstreamlabs/rstream-go/commit/4260a98859e74d3b2798bdc18e1b5d5370efbadb))
-* **ci:** verify the exact published MCP server version ([177eccf](https://github.com/rstreamlabs/rstream-go/commit/177eccfc8c85f883bea080c2bb63e1bc09bed9fd))
 * **cli:** keep project refresh errors readable in the target picker ([8382bb3](https://github.com/rstreamlabs/rstream-go/commit/8382bb38639adf99954d3248ca7bdbccb3cdbbe0))
 * **cli:** verify Engine credentials without listing resources ([#216](https://github.com/rstreamlabs/rstream-go/issues/216)) ([8a09f30](https://github.com/rstreamlabs/rstream-go/commit/8a09f305b2cc818e9f488324d9370b92caa9d4fd))
 * preserve caller deadlines on late Engine reads ([a052c65](https://github.com/rstreamlabs/rstream-go/commit/a052c65195ac98e673f675ba9588b4cb2c7510f6))
-* preserve caller deadlines on late Engine reads ([62ff0bc](https://github.com/rstreamlabs/rstream-go/commit/62ff0bc923ef0863877f2ca342703921f8348a88))
 * read a tunnel by ID through Engine inventory ([97643a8](https://github.com/rstreamlabs/rstream-go/commit/97643a88e75bf23279ffa24eb8c73bc4439713c8))
 * read the TURN allocation hint from the signed PAT header ([59612ef](https://github.com/rstreamlabs/rstream-go/commit/59612ef5634b79afd6c5caaf9a772f5f88737528))
 * recognize relay allocation on scoped personal tokens ([51d17eb](https://github.com/rstreamlabs/rstream-go/commit/51d17eb883db36a688f8da3f0d93b3bb180b81a9))
