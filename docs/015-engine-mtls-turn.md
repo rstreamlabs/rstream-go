@@ -62,6 +62,10 @@ not inherit a saved login’s Control plane URL. Set `APIURL` or
 Automatic API issuance has a ten-second total budget by default, with up to
 five seconds for the Control plane. If the public keyring is temporarily unavailable, automatic APP mode can obtain issued credentials. An explicit relay public key keeps local APP derivation offline.
 
+Automatic mode can use an expiring PAT locally when the token indicates
+`turn.relay.allocate`. For older tokens without that information, it asks
+an issuer. The relay checks the current permissions in both cases.
+
 Use a whole-second duration between one second and one hour for the request (default ten
 minutes). Go returns the effective `TTL` in seconds with the relay URLs, username
 and credential. Managed issuance needs

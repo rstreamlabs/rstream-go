@@ -63,7 +63,7 @@ type CreateTURNCredentialsOptions struct {
 }
 
 type turnTokenClaims struct {
-	AllPermissions      bool     `json:"-"`
+	AllowsRelay         bool     `json:"-"`
 	Type                string   `json:"type"`
 	TokenEndpoint       string   `json:"token_endpoint,omitempty"`
 	LegacyTokenEndpoint string   `json:"tokendpoint,omitempty"`
@@ -242,7 +242,7 @@ func resolveTURNCredentialMode(token string, requested *TURNCredentialMode) (TUR
 		}
 		return TURNCredentialModeAPI, turnTokenClaims{}, nil
 	}
-	if claims.Type == "pat" && claims.TokenEndpoint != "" && claims.ExpiresAt != nil && (claims.AllPermissions || slices.Contains(claims.Permissions, "turn.relay.allocate")) {
+	if claims.Type == "pat" && claims.TokenEndpoint != "" && claims.ExpiresAt != nil && claims.AllowsRelay {
 		return TURNCredentialModePAT, claims, nil
 	}
 	return TURNCredentialModeAPI, claims, nil
@@ -262,12 +262,17 @@ func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
 		return turnTokenClaims{}, errors.New("invalid token format")
 	}
 	var rawClaims struct {
-		Permissions json.RawMessage `json:"permissions"`
+		Permissions     json.RawMessage `json:"permissions"`
+		RelayAllocation json.RawMessage `json:"turn_relay_allocate"`
 	}
 	if err := json.Unmarshal(payload, &rawClaims); err != nil {
 		return turnTokenClaims{}, errors.New("invalid token format")
 	}
-	claims.AllPermissions = strings.TrimSpace(string(rawClaims.Permissions)) == "null"
+	// The relay checks current permissions. The issuance hint only selects a
+	// derivation method when the PAT has no embedded permissions list.
+	claims.AllowsRelay = string(rawClaims.Permissions) == "null" ||
+		slices.Contains(claims.Permissions, "turn.relay.allocate") ||
+		(rawClaims.Permissions == nil && string(rawClaims.RelayAllocation) == "true")
 	if claims.TokenEndpoint != "" && claims.LegacyTokenEndpoint != "" && claims.TokenEndpoint != claims.LegacyTokenEndpoint {
 		return turnTokenClaims{}, errTURNEndpointConflict
 	}

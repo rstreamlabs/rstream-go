@@ -212,3 +212,31 @@ func TestTURNEngineOnlyBearerWithDefaultAPIURL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTURNAllocationHintSelectsLocalDerivationWithoutOverridingPermissions(t *testing.T) {
+	claims := map[string]any{
+		"type": "pat", "token_endpoint": "token-1",
+		"exp": time.Now().Add(time.Hour).Unix(), "turn_relay_allocate": true,
+	}
+	opts := CreateTURNCredentialsOptions{
+		ProjectEndpoint: "127", TURNDomain: "relay.test", TURNRealm: "realm.test",
+		Token: turnTestToken(t, claims), Mode: modePtr(TURNCredentialModeAuto),
+	}
+	result, err := CreateTURNCredentials(t.Context(), opts)
+	if err != nil || !strings.HasSuffix(result.Username, ":pat:127:token-1") {
+		t.Fatalf("expected offline PAT derivation, got %v", err)
+	}
+	for _, wants := range []map[string]any{
+		{"turn_relay_allocate": false},
+		{"turn_relay_allocate": "true"},
+		{"turn_relay_allocate": true, "permissions": []string{}},
+	} {
+		for key, value := range wants {
+			claims[key] = value
+		}
+		mode, _, err := resolveTURNCredentialMode(turnTestToken(t, claims), nil)
+		if err != nil || mode != TURNCredentialModeAPI {
+			t.Fatalf("expected managed issuance, got %s, %v", mode, err)
+		}
+	}
+}
