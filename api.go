@@ -244,10 +244,10 @@ func (c *Client) apiDo(ctx context.Context, method, path string, query url.Value
 		if attemptCancel != nil {
 			attemptCancel()
 		}
-		if err != nil {
-			if cause := context.Cause(requestCtx); cause != nil {
-				return nil, status, cause
-			}
+		// A read can complete as the caller cancels it. Honor the caller's
+		// deadline without discarding an acknowledged write.
+		if cause := context.Cause(requestCtx); cause != nil && (err != nil || retryable) {
+			return nil, status, cause
 		}
 		if err != nil && status == 0 && tlsConfigHasClientCertificate(c.TLSClientConfig) && retryableAPITransportError(requestCtx, status, err) {
 			c.invalidateEngineDiscovery()

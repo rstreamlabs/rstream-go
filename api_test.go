@@ -24,6 +24,45 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type lateAPIResponse struct {
+	cancel context.CancelCauseFunc
+	calls  int
+}
+
+func (r *lateAPIResponse) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.calls++
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	r.cancel(context.DeadlineExceeded)
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+func TestAPIReadPreservesCallerDeadlineWhenResponseWinsTransportRace(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			late := &lateAPIResponse{cancel: cancel}
+			transport := &http.Transport{}
+			transport.RegisterProtocol("https", late)
+			engine, token := "engine.invalid", "test-token"
+			client := &Client{EngineURL: &engine, Token: &token, apiTransport: transport}
+			defer client.CloseIdleConnections()
+			_, status, err := client.apiDo(ctx, method, "/resource", nil, nil, nil, nil)
+			if late.calls != 1 || status != http.StatusOK {
+				t.Fatalf("unexpected requests or response: calls=%d status=%d", late.calls, status)
+			}
+			if method == http.MethodGet && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("late read = %v, want caller deadline", err)
+			}
+			if method == http.MethodPost && err != nil {
+				t.Fatalf("acknowledged write = %v", err)
+			}
+		})
+	}
+}
+
 func TestCloneProxyHTTPHeadersCopiesMap(t *testing.T) {
 	headers := map[string]string{"X-Trace": "a"}
 	clone := cloneProxyHTTPHeaders(headers)
