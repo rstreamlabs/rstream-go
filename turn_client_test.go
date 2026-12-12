@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -216,27 +217,35 @@ func TestTURNEngineOnlyBearerWithDefaultAPIURL(t *testing.T) {
 func TestTURNAllocationHintSelectsLocalDerivationWithoutOverridingPermissions(t *testing.T) {
 	claims := map[string]any{
 		"type": "pat", "token_endpoint": "token-1",
-		"exp": time.Now().Add(time.Hour).Unix(), "turn_relay_allocate": true,
+		"exp": time.Now().Add(time.Hour).Unix(),
 	}
+	token := func(header string) string {
+		_, rest, _ := strings.Cut(turnTestToken(t, claims), ".")
+		return base64.RawURLEncoding.EncodeToString([]byte(header)) + "." + rest
+	}
+	const hint = `{"alg":"HS256","rstream_turn_relay_allocate":true}`
 	opts := CreateTURNCredentialsOptions{
 		ProjectEndpoint: "127", TURNDomain: "relay.test", TURNRealm: "realm.test",
-		Token: turnTestToken(t, claims), Mode: modePtr(TURNCredentialModeAuto),
+		Token: token(hint), Mode: modePtr(TURNCredentialModeAuto), APIURL: "https://127.0.0.1:1",
 	}
 	result, err := CreateTURNCredentials(t.Context(), opts)
 	if err != nil || !strings.HasSuffix(result.Username, ":pat:127:token-1") {
 		t.Fatalf("expected offline PAT derivation, got %v", err)
 	}
-	for _, wants := range []map[string]any{
-		{"turn_relay_allocate": false},
-		{"turn_relay_allocate": "true"},
-		{"turn_relay_allocate": true, "permissions": []string{}},
-	} {
-		for key, value := range wants {
-			claims[key] = value
-		}
-		mode, _, err := resolveTURNCredentialMode(turnTestToken(t, claims), nil)
+	expectManaged := func(header string) {
+		t.Helper()
+		mode, _, err := resolveTURNCredentialMode(token(header), nil)
 		if err != nil || mode != TURNCredentialModeAPI {
 			t.Fatalf("expected managed issuance, got %s, %v", mode, err)
 		}
 	}
+	expectManaged("invalid")
+	expectManaged(`{"rstream_turn_relay_allocate":false}`)
+	expectManaged(`{"rstream_turn_relay_allocate":"true"}`)
+	expectManaged(hint + strings.Repeat(" ", 4096))
+	claims["turn_relay_allocate"] = true
+	expectManaged("{}")
+	delete(claims, "turn_relay_allocate")
+	claims["permissions"] = []string{}
+	expectManaged(hint)
 }

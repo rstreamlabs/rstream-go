@@ -248,6 +248,18 @@ func resolveTURNCredentialMode(token string, requested *TURNCredentialMode) (TUR
 	return TURNCredentialModeAPI, claims, nil
 }
 
+func hasTURNAllocationHint(encoded string) bool {
+	if len(encoded) > 4096 {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	var header map[string]json.RawMessage
+	return json.Unmarshal(raw, &header) == nil && string(header["rstream_turn_relay_allocate"]) == "true"
+}
+
 func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
@@ -262,8 +274,7 @@ func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
 		return turnTokenClaims{}, errors.New("invalid token format")
 	}
 	var rawClaims struct {
-		Permissions     json.RawMessage `json:"permissions"`
-		RelayAllocation json.RawMessage `json:"turn_relay_allocate"`
+		Permissions json.RawMessage `json:"permissions"`
 	}
 	if err := json.Unmarshal(payload, &rawClaims); err != nil {
 		return turnTokenClaims{}, errors.New("invalid token format")
@@ -272,7 +283,7 @@ func parseTURNTokenClaims(token string) (turnTokenClaims, error) {
 	// derivation method when the PAT has no embedded permissions list.
 	claims.AllowsRelay = string(rawClaims.Permissions) == "null" ||
 		slices.Contains(claims.Permissions, "turn.relay.allocate") ||
-		(rawClaims.Permissions == nil && string(rawClaims.RelayAllocation) == "true")
+		(rawClaims.Permissions == nil && len(parts) == 3 && hasTURNAllocationHint(parts[0]))
 	if claims.TokenEndpoint != "" && claims.LegacyTokenEndpoint != "" && claims.TokenEndpoint != claims.LegacyTokenEndpoint {
 		return turnTokenClaims{}, errTURNEndpointConflict
 	}
