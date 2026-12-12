@@ -64,6 +64,9 @@ func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions
 		return "", err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusServiceUnavailable || response.StatusCode == http.StatusGatewayTimeout {
+		return "", fmt.Errorf("%w (HTTP %d)", errTURNKeyringUnavailable, response.StatusCode)
+	}
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("TURN keyring returned HTTP %d", response.StatusCode)
 	}
@@ -76,6 +79,30 @@ func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions
 	}
 	return strings.TrimSpace(string(body)), nil
 }
+
+// tryLocalAPPTURN leaves time for issuance when automatic key discovery is unavailable.
+func tryLocalAPPTURN(ctx context.Context, opts CreateTURNCredentialsOptions) (*TURNCredentials, error, bool) {
+	if opts.Mode != nil && *opts.Mode == TURNCredentialModeLocal {
+		if strings.TrimSpace(opts.TURNServerPublicKeyHex) == "" {
+			return nil, errors.New("local TURN derivation requires the relay public key"), true
+		}
+	} else if opts.Mode != nil && *opts.Mode != TURNCredentialModeAPP || opts.Mode == nil && !turnLocalTargetAvailable(opts) {
+		return nil, nil, false
+	}
+	if opts.Mode != nil || opts.TURNServerPublicKeyHex != "" {
+		result, err := createAPPTURNCredentials(ctx, opts)
+		return result, err, true
+	}
+	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	result, err := createAPPTURNCredentials(attempt, opts)
+	if err != nil && ctx.Err() == nil && (errors.Is(err, errTURNKeyringUnavailable) || turnEngineFallbackAllowed(ctx, err)) {
+		return nil, nil, false
+	}
+	return result, err, true
+}
+
+var errTURNKeyringUnavailable = errors.New("TURN keyring unavailable")
 
 func createAPPTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOptions) (*TURNCredentials, error) {
 	if !validTURNComponent(opts.ProjectEndpoint) || opts.TURNPort < 0 || opts.TURNPort > 65535 || opts.TURNSPort < 0 || opts.TURNSPort > 65535 {
