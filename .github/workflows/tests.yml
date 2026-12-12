@@ -222,6 +222,8 @@ jobs:
         env:
           GOFLAGS: -modfile=${{ github.workspace }}/out/ice-patch/go.mod
         run: go vet ./...
+      - name: Scan reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - name: Install staticcheck
         run: go -C .github/tools install honnef.co/go/tools/cmd/staticcheck
       - name: Staticcheck

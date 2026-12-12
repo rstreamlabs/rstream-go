@@ -16,6 +16,10 @@ to its HTTPS `/api` URL for the same project and keep certificate verification
 enabled. To test the configured identity, use [the Go inventory example](../examples/README.md#choose-another-example)
 or run `rstream tunnel list` with inventory permission.
 
+Use `client.GetTunnel(ctx, id)` to read the tunnel properties visible to the
+current identity. It uses the tunnel list permission and returns a 404
+`*rstream.APIError` when the filtered inventory is empty.
+
 The API uses HTTP/1.1 or HTTP/2 over TLS/TCP, or HTTP/3 through QUIC. In
 automatic transport mode, an unavailable QUIC handshake can fall back to TCP
 before sending the request. A credential refusal or an already-sent request
