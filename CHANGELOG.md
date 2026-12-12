@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.40.0](https://github.com/rstreamlabs/rstream-go/compare/v1.39.0...v1.40.0) (2026-12-12)
+
+
+### Features
+
+* issue scoped Engine tokens locally or through managed delegation ([#217](https://github.com/rstreamlabs/rstream-go/issues/217)) ([8a8e584](https://github.com/rstreamlabs/rstream-go/commit/8a8e584dc67b452a52f9d918cf651d0f0dfd463e))
+* select local or remote TURN issuance for the active identity ([#215](https://github.com/rstreamlabs/rstream-go/issues/215)) ([e75a422](https://github.com/rstreamlabs/rstream-go/commit/e75a422f3d061877dde2bf463554cbc63f748215))
+* watch client and tunnel inventory across reconnects ([#214](https://github.com/rstreamlabs/rstream-go/issues/214)) ([bad9ebd](https://github.com/rstreamlabs/rstream-go/commit/bad9ebd16e2e35743f7e9774a20d3d83b664244f))
+
+
+### Bug Fixes
+
+* **ci:** verify the exact published MCP server version ([4260a98](https://github.com/rstreamlabs/rstream-go/commit/4260a98859e74d3b2798bdc18e1b5d5370efbadb))
+* **ci:** verify the exact published MCP server version ([177eccf](https://github.com/rstreamlabs/rstream-go/commit/177eccfc8c85f883bea080c2bb63e1bc09bed9fd))
+* **cli:** keep project refresh errors readable in the target picker ([8382bb3](https://github.com/rstreamlabs/rstream-go/commit/8382bb38639adf99954d3248ca7bdbccb3cdbbe0))
+* **cli:** verify Engine credentials without listing resources ([#216](https://github.com/rstreamlabs/rstream-go/issues/216)) ([8a09f30](https://github.com/rstreamlabs/rstream-go/commit/8a09f305b2cc818e9f488324d9370b92caa9d4fd))
+* preserve caller deadlines on late Engine reads ([a052c65](https://github.com/rstreamlabs/rstream-go/commit/a052c65195ac98e673f675ba9588b4cb2c7510f6))
+* preserve caller deadlines on late Engine reads ([62ff0bc](https://github.com/rstreamlabs/rstream-go/commit/62ff0bc923ef0863877f2ca342703921f8348a88))
+* read a tunnel by ID through Engine inventory ([97643a8](https://github.com/rstreamlabs/rstream-go/commit/97643a88e75bf23279ffa24eb8c73bc4439713c8))
+* read the TURN allocation hint from the signed PAT header ([59612ef](https://github.com/rstreamlabs/rstream-go/commit/59612ef5634b79afd6c5caaf9a772f5f88737528))
+* recognize relay allocation on scoped personal tokens ([51d17eb](https://github.com/rstreamlabs/rstream-go/commit/51d17eb883db36a688f8da3f0d93b3bb180b81a9))
+* require explicit Engine confirmation when verifying an identity ([e272591](https://github.com/rstreamlabs/rstream-go/commit/e272591b6a6fe12af5f8ff742fe48816589ff6b1))
+* use Go 1.27.5 and scan reachable SDK dependencies ([be53379](https://github.com/rstreamlabs/rstream-go/commit/be53379001b05708c1982a59aee552f3ca725555))
+
 ## [1.39.0](https://github.com/rstreamlabs/rstream-go/compare/v1.38.2...v1.39.0) (2026-12-06)
 
 
