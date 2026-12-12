@@ -51,7 +51,8 @@ credentials, err := config.CreateTURNCredentialsFromEnv(ctx, config.TURNCredenti
 | Eligible personal access token or application identity with relay coordinates | Automatic mode derives credentials locally. A token needs allocation rights, a reference and a valid expiry. |
 | Other token or application identity with a Control plane URL | The config helper asks the Control plane with a project ID or endpoint. Engine fallback requires a project endpoint and applies to connection or DNS failures, timeouts and HTTP 502, 503 or 504. Authorization, certificate and quota failures stop the request. |
 | Enrolled client certificate | The client asks its discovered Engine HTTPS API. |
-| Engine address without a managed project ID or endpoint | The client asks the Engine directly, including when a default Control plane URL is set. |
+| Engine address without a managed project or an associated Control plane URL | The client asks the Engine directly, including when a default Control plane URL is set. |
+| Explicit `local` mode | Derives credentials offline using a PAT or application key. Application derivation requires `TURNServerPublicKeyHex`. Missing inputs return an error before any network request. |
 | Explicit `api`, `engine`, `pat` or `app` mode | The specified issuer or derivation method is used. Local application derivation uses the client ID, PKCS#8 DER-hex secret and a relay realm key. |
 
 Automatic API issuance has a ten-second total budget by default, with up to

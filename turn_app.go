@@ -99,7 +99,11 @@ func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions
 
 // tryLocalAPPTURN leaves time for issuance when automatic key discovery is unavailable.
 func tryLocalAPPTURN(ctx context.Context, opts CreateTURNCredentialsOptions) (*TURNCredentials, error, bool) {
-	if opts.Mode != nil && *opts.Mode != TURNCredentialModeAPP || opts.Mode == nil && !turnLocalTargetAvailable(opts) {
+	if opts.Mode != nil && *opts.Mode == TURNCredentialModeLocal {
+		if strings.TrimSpace(opts.TURNServerPublicKeyHex) == "" {
+			return nil, errors.New("local TURN derivation requires the relay public key"), true
+		}
+	} else if opts.Mode != nil && *opts.Mode != TURNCredentialModeAPP || opts.Mode == nil && !turnLocalTargetAvailable(opts) {
 		return nil, nil, false
 	}
 	if opts.Mode != nil || opts.TURNServerPublicKeyHex != "" {

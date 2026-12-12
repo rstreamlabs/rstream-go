@@ -283,3 +283,23 @@ func TestTURNUnavailableKeyringUsesManagedIssuanceOnlyInAutoMode(t *testing.T) {
 		t.Fatal("keyring denial changed authority")
 	}
 }
+
+func TestTURNLocalModeNeverContactsIssuersOrKeyring(t *testing.T) {
+	fixture := readLocalTURNFixture(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("offline mode made a network request") }))
+	defer server.Close()
+	mode := TURNCredentialModeLocal
+	opts := CreateTURNCredentialsOptions{Mode: &mode, APIURL: server.URL, HTTPClient: server.Client(), ProjectEndpoint: fixture.ProjectEndpoint, TURNDomain: fixture.Domain, TURNRealm: fixture.Realm, Token: "opaque"}
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil {
+		t.Fatal("opaque token accepted offline")
+	}
+	opts.Token = ""
+	opts.ClientID, opts.ClientSecret = fixture.APP.ClientID, fixture.APP.ClientSecret
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "public key") {
+		t.Fatalf("missing public key: %v", err)
+	}
+	opts.TURNServerPublicKeyHex = fixture.APP.ServerPublicKeyHex
+	if result, err := CreateTURNCredentials(t.Context(), opts); err != nil || !strings.Contains(result.Username, ":app:") {
+		t.Fatalf("derive offline: %v", err)
+	}
+}

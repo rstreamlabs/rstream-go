@@ -30,7 +30,9 @@ type TURNCredentials = controlplane.TURNCredentials
 type TURNCredentialMode string
 
 const (
-	TURNCredentialModeAuto   TURNCredentialMode = "auto"
+	TURNCredentialModeAuto TURNCredentialMode = "auto"
+	// TURNCredentialModeLocal requires complete relay inputs and never contacts a keyring or issuer.
+	TURNCredentialModeLocal  TURNCredentialMode = "local"
 	TURNCredentialModeAPI    TURNCredentialMode = "api"
 	TURNCredentialModeEngine TURNCredentialMode = "engine"
 	TURNCredentialModePAT    TURNCredentialMode = "pat"
@@ -217,7 +219,7 @@ func resolveTURNCredentialMode(token string, requested *TURNCredentialMode) (TUR
 		switch *requested {
 		case TURNCredentialModeAPI:
 			return TURNCredentialModeAPI, turnTokenClaims{}, nil
-		case TURNCredentialModePAT:
+		case TURNCredentialModePAT, TURNCredentialModeLocal:
 			claims, err := parseTURNTokenClaims(token)
 			if err != nil {
 				return "", turnTokenClaims{}, err
