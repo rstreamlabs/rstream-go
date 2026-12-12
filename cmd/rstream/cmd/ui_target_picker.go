@@ -4,6 +4,8 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,6 +18,8 @@ type uiTargetPicker struct {
 	tabs            *tview.TextView
 	table           *tview.Table
 	details         *tview.TextView
+	body            *tview.Pages
+	notice          *tview.TextView
 	status          *tview.TextView
 	actions         *tview.TextView
 	mode            uiTargetKind
@@ -24,20 +28,14 @@ type uiTargetPicker struct {
 	selectedIDs     map[uiTargetKind]string
 	discoveryCancel context.CancelFunc
 	loading         bool
+	stale           bool
+	viewingError    bool
+	projectScope    [sha256.Size]byte
 	projectError    error
 	workspaceWarn   error
 }
 
-func (u *uiApp) showTargetPicker() {
-	if u.session != nil || u.activePage == uiPageSession {
-		u.setMessage("Close the WebTTY session before switching context")
-		return
-	}
-	if u.switchCancel != nil {
-		u.setMessage("Wait for the current context switch to finish")
-		return
-	}
-	u.closeTargetPicker()
+func newUITargetPicker() *uiTargetPicker {
 	picker := &uiTargetPicker{mode: uiTargetContext, selectedIDs: make(map[uiTargetKind]string)}
 	picker.filter = tview.NewInputField().SetLabel("rstream ui  -  context / project  -  Search: ").SetFieldWidth(0)
 	picker.filter.SetBackgroundColor(uiColorBackground)
@@ -54,10 +52,28 @@ func (u *uiApp) showTargetPicker() {
 	picker.actions = newUITextLine(uiColorMuted)
 	choices := tview.NewFlex().AddItem(picker.table, 0, 2, true).AddItem(picker.details, 0, 1, false)
 	choices.SetBackgroundColor(uiColorBackground)
+	picker.notice = tview.NewTextView().SetDynamicColors(true).SetWrap(true).SetWordWrap(true).SetScrollable(true).SetTextColor(uiColorText)
+	picker.notice.SetBackgroundColor(uiColorPanel)
+	picker.notice.SetBorder(true).SetBorderColor(uiColorBorder).SetTitleColor(uiColorText).SetBorderPadding(1, 0, 2, 2)
+	picker.body = tview.NewPages().AddPage("choices", choices, true, true).AddPage("notice", picker.notice, true, false)
+	return picker
+}
+
+func (u *uiApp) showTargetPicker() {
+	if u.session != nil || u.activePage == uiPageSession {
+		u.setMessage("Close the WebTTY session before switching context")
+		return
+	}
+	if u.switchCancel != nil {
+		u.setMessage("Wait for the current context switch to finish")
+		return
+	}
+	u.closeTargetPicker()
+	picker := newUITargetPicker()
 	content := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(picker.filter, 1, 0, false).
 		AddItem(picker.tabs, 1, 0, false).
-		AddItem(choices, 0, 1, true).
+		AddItem(picker.body, 0, 1, true).
 		AddItem(picker.actions, 1, 0, false).
 		AddItem(picker.status, 1, 0, false)
 	content.SetBackgroundColor(uiColorBackground)
@@ -66,7 +82,7 @@ func (u *uiApp) showTargetPicker() {
 	})
 	picker.filter.SetDoneFunc(func(key tcell.Key) {
 		if key == tcell.KeyEnter || key == tcell.KeyEscape {
-			u.app.SetFocus(picker.table)
+			u.app.SetFocus(picker.body)
 		}
 	})
 	picker.table.SetSelectionChangedFunc(func(row, _ int) {
@@ -87,7 +103,7 @@ func (u *uiApp) showTargetPicker() {
 	u.renderTargetPicker(picker)
 	u.pages.AddAndSwitchToPage(uiPageTargetPicker, content, true)
 	u.activePage = uiPageTargetPicker
-	u.app.SetFocus(picker.table)
+	u.app.SetFocus(picker.body)
 	u.reloadTargetPicker()
 }
 
@@ -111,16 +127,30 @@ func (u *uiApp) reloadTargetPicker() {
 			if u.targetPicker != picker || discoveryCtx.Err() != nil {
 				return
 			}
-			picker.targets = discovery.Targets
-			picker.loading = false
-			picker.projectError = discovery.ProjectError
-			picker.workspaceWarn = discovery.WorkspaceWarning
+			picker.applyDiscovery(discovery)
 			u.renderTargetPicker(picker)
 		}})
 	})
 	if !started {
 		discoveryCancel()
 	}
+}
+
+func (picker *uiTargetPicker) applyDiscovery(discovery uiTargetDiscovery) {
+	picker.stale = false
+	if picker.projectScope == discovery.projectScope && transientProjectError(discovery.ProjectError) {
+		for _, target := range picker.targets {
+			if target.Kind == uiTargetProject {
+				discovery.Targets = append(discovery.Targets, target)
+				picker.stale = true
+			}
+		}
+	}
+	picker.targets = discovery.Targets
+	picker.loading = false
+	picker.projectScope = discovery.projectScope
+	picker.projectError = discovery.ProjectError
+	picker.workspaceWarn = discovery.WorkspaceWarning
 }
 
 func (u *uiApp) renderTargetPicker(picker *uiTargetPicker) {
@@ -163,9 +193,41 @@ func (u *uiApp) renderTargetPicker(picker *uiTargetPicker) {
 		picker.selectedIDs[picker.mode] = picker.filtered[selectedRow-1].stableID()
 	}
 	picker.tabs.SetText(formatUITargetPickerTabs(picker))
+	u.renderTargetPickerMessage(picker)
+	u.renderTargetPickerDetails(picker)
+}
+
+func (u *uiApp) renderTargetPickerMessage(picker *uiTargetPicker) {
 	picker.status.SetText(formatUITargetPickerStatus(picker))
 	picker.actions.SetText(formatUITargetPickerActions())
-	u.renderTargetPickerDetails(picker)
+	back := uiKeyLabel("Esc", "Back")
+	if u.pickerIsInitialView() {
+		back = uiKeyLabel("Esc", "Quit")
+	}
+	if picker.mode == uiTargetProject && picker.projectError != nil && !picker.stale {
+		message := uiSafe(picker.projectError.Error())
+		if errors.Is(picker.projectError, errUIProjectLoginRequired) {
+			message = "Sign in to list your projects.\n\nRun [::b]rstream login[-:-:-]"
+		}
+		picker.showNotice("Projects", message, strings.Join([]string{back, uiKeyLabel("1", "Contexts"), uiKeyLabel("r", "Refresh")}, "   "))
+		return
+	}
+	picker.body.SwitchToPage("choices")
+	if picker.mode == uiTargetProject && !picker.loading {
+		if picker.stale {
+			picker.actions.SetText(strings.Join([]string{uiKeyLabel("r", "Retry"), uiKeyLabel("e", "Error details"), back}, "   "))
+		} else if picker.workspaceWarn != nil {
+			picker.actions.SetText(uiKeyLabel("e", "Warning details") + "   " + formatUITargetPickerActions())
+		}
+	}
+}
+
+func (picker *uiTargetPicker) showNotice(title, message, actions string) {
+	picker.notice.SetTitle(" " + title + " ")
+	picker.notice.SetText(message).ScrollToBeginning()
+	picker.body.SwitchToPage("notice")
+	picker.status.SetText(" ")
+	picker.actions.SetText(actions)
 }
 
 func (u *uiApp) renderTargetPickerDetails(picker *uiTargetPicker) {
@@ -185,6 +247,14 @@ func (u *uiApp) captureTargetPickerInput(event *tcell.EventKey) *tcell.EventKey 
 		return event
 	}
 	picker := u.targetPicker
+	if picker.viewingError && event.Key() != tcell.KeyCtrlC {
+		if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyEnter || event.Rune() == 'q' {
+			picker.viewingError = false
+			u.renderTargetPickerMessage(picker)
+			return nil
+		}
+		return event
+	}
 	if u.app.GetFocus() == picker.filter {
 		switch event.Key() {
 		case tcell.KeyCtrlC:
@@ -192,7 +262,7 @@ func (u *uiApp) captureTargetPickerInput(event *tcell.EventKey) *tcell.EventKey 
 			u.app.Stop()
 			return nil
 		case tcell.KeyEscape, tcell.KeyEnter:
-			u.app.SetFocus(picker.table)
+			u.app.SetFocus(picker.body)
 			return nil
 		}
 		return event
@@ -218,13 +288,27 @@ func (u *uiApp) captureTargetPickerInput(event *tcell.EventKey) *tcell.EventKey 
 			u.leaveTargetPicker()
 			return nil
 		case '/':
-			u.app.SetFocus(picker.filter)
+			if u.app.GetFocus() != picker.notice {
+				u.app.SetFocus(picker.filter)
+			}
 			return nil
 		case '1':
 			u.setTargetPickerMode(picker, uiTargetContext)
 			return nil
 		case '2':
 			u.setTargetPickerMode(picker, uiTargetProject)
+			return nil
+		case 'e':
+			if picker.mode == uiTargetProject && u.app.GetFocus() == picker.table {
+				title, err := "Workspace names unavailable", picker.workspaceWarn
+				if picker.stale {
+					title, err = "Refresh failed", picker.projectError
+				}
+				if err != nil {
+					picker.viewingError = true
+					picker.showNotice(title, uiSafe(err.Error()), uiKeyLabel("Esc", "Back")+"   "+uiKeyLabel("↑ ↓", "Scroll"))
+				}
+			}
 			return nil
 		case 'd':
 			u.selectTargetPickerTarget(true)
@@ -244,7 +328,7 @@ func (u *uiApp) setTargetPickerMode(picker *uiTargetPicker, mode uiTargetKind) {
 	picker.mode = mode
 	u.renderTargetPicker(picker)
 	if u.app != nil {
-		u.app.SetFocus(picker.table)
+		u.app.SetFocus(picker.body)
 	}
 }
 
@@ -258,7 +342,7 @@ func (u *uiApp) toggleTargetPickerMode(picker *uiTargetPicker) {
 
 func (u *uiApp) selectTargetPickerTarget(persist bool) {
 	picker := u.targetPicker
-	if picker == nil {
+	if picker == nil || picker.mode == uiTargetProject && (picker.projectError != nil || picker.stale) {
 		return
 	}
 	target, ok := selectedTargetPickerTarget(picker)
@@ -281,8 +365,12 @@ func selectedTargetPickerTarget(picker *uiTargetPicker) (uiTarget, bool) {
 	return picker.filtered[index], true
 }
 
+func (u *uiApp) pickerIsInitialView() bool {
+	return u.client == nil && u.runtime != nil && u.runtime.Resolved.Context == nil
+}
+
 func (u *uiApp) leaveTargetPicker() {
-	if u.client == nil && u.runtime != nil && u.runtime.Resolved.Context == nil {
+	if u.pickerIsInitialView() {
 		u.cancel()
 		u.app.Stop()
 		return
@@ -387,11 +475,11 @@ func formatUITargetPickerStatus(picker *uiTargetPicker) string {
 	if picker.loading {
 		return "[#b0bac5]Loading projects...[-]"
 	}
-	if picker.projectError != nil {
-		return "[#f27a7a]" + uiSafe(picker.projectError.Error()) + "[-]"
+	if picker.stale {
+		return "[#f2bd71]Refresh failed · showing last known projects[-]"
 	}
-	if picker.workspaceWarn != nil {
-		return "[#b0bac5]" + uiSafe(picker.workspaceWarn.Error()) + "[-]"
+	if picker.projectError == nil && picker.workspaceWarn != nil {
+		return "[#f2bd71]Workspace names unavailable · showing workspace IDs[-]"
 	}
 	return " "
 }
