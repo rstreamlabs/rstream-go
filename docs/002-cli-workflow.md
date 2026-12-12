@@ -34,6 +34,8 @@ with its `ENDPOINT` value.
 rstream project use my-project-endpoint
 ```
 
+You can also select a project by ID or exact name. For a name shared by several
+workspaces, add `--workspace <workspace-id>` or use its endpoint.
 The CLI saves the choice as its default context. Go programs that use
 `config.NewClientFromEnv()` can reuse it.
 

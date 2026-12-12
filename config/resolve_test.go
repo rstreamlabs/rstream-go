@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -732,4 +733,27 @@ func pemBlock(kind string, der []byte) []byte {
 	return []byte("-----BEGIN " + kind + "-----\n" +
 		base64.StdEncoding.EncodeToString(der) +
 		"\n-----END " + kind + "-----\n")
+}
+
+func TestMissingEngineGuidance(t *testing.T) {
+	login := Config{Environments: []Environment{{APIURL: DefaultAPIURL(), Auth: &Auth{Token: &Token{Storage: &TokenStorage{Kind: TokenStorageInline, Value: "login-token"}}}}}}
+	for _, test := range []struct {
+		name, want string
+		input      ResolveInput
+	}{
+		{"fresh", "rstream login", ResolveInput{}},
+		{"login", "rstream ui", ResolveInput{Config: login}},
+		{"standalone token", "set RSTREAM_ENGINE", ResolveInput{EnvToken: "device", Config: login}},
+		{"unselected context", "rstream context use", ResolveInput{Config: Config{Contexts: []Context{{Name: "local"}}}}},
+		{"incomplete selected context", "rstream context update", ResolveInput{FlagContext: "local", Config: Config{Contexts: []Context{{Name: "local"}}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := test.input
+			input.RequireEngine, input.RequireToken = true, true
+			_, err := Resolve(input)
+			if !errors.Is(err, ErrEngineRequired) || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("err=%v, want %q", err, test.want)
+			}
+		})
+	}
 }

@@ -153,12 +153,28 @@ type uiWebTTYIdentitySelection struct {
 	identities      []map[string]any
 }
 
+// tview.SetScreen calls Init but discards its error. Surface terminal setup
+// failures before enabling input modes on a partially initialized screen.
+type uiScreen struct {
+	tcell.Screen
+	initErr error
+}
+
+func (s *uiScreen) Init() error {
+	s.initErr = s.Screen.Init()
+	return s.initErr
+}
+
 func newUIApp(ctx context.Context, cancel context.CancelFunc, client *rstream.Client, store *uiStore, runtime *resolvedRuntime, resolver *uiRuntimeResolver, connection uiConnectionInfo) (*uiApp, error) {
 	initUIBorders()
 	screen, err := tcell.NewScreen()
 	if err != nil {
 		return nil, err
 	}
+	return newUIAppWithScreen(screen, ctx, cancel, client, store, runtime, resolver, connection)
+}
+
+func newUIAppWithScreen(screen tcell.Screen, ctx context.Context, cancel context.CancelFunc, client *rstream.Client, store *uiStore, runtime *resolvedRuntime, resolver *uiRuntimeResolver, connection uiConnectionInfo) (*uiApp, error) {
 	app := &uiApp{
 		ctx:          ctx,
 		cancel:       cancel,
@@ -183,19 +199,27 @@ func newUIApp(ctx context.Context, cancel context.CancelFunc, client *rstream.Cl
 	app.pages.AddPage(uiPageInventory, app.inventoryPage(), true, true)
 	app.pages.AddPage(uiPageHelp, uiCenteredPrimitive(app.help, 84, 14), true, false)
 	app.app.SetTitle("rstream ui")
-	app.app.SetScreen(screen)
+	initialized := &uiScreen{Screen: screen}
+	app.app.SetScreen(initialized)
+	if initialized.initErr != nil {
+		return nil, fmt.Errorf("initialize UI terminal: %w", initialized.initErr)
+	}
 	app.app.EnableMouse(true)
 	app.app.EnablePaste(true)
 	app.app.SetRoot(app.pages, true)
 	app.app.SetFocus(app.table)
 	app.app.SetInputCapture(app.captureInput)
 	app.refreshSnapshot(store.snapshot())
-	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
-	app.runtimeCancel = runtimeCancel
-	app.runtimeClient = ownRstreamClient(client)
-	app.runtimeGen = 1
-	app.runtimeDone = startUIStore(runtimeCtx, store, client, nil)
-	app.async.Go(func() { app.watchStore(runtimeCtx, app.runtimeGen, store) })
+	if client == nil {
+		app.showTargetPicker()
+	} else {
+		runtimeCtx, runtimeCancel := context.WithCancel(ctx)
+		app.runtimeCancel = runtimeCancel
+		app.runtimeClient = ownRstreamClient(client)
+		app.runtimeGen = 1
+		app.runtimeDone = startUIStore(runtimeCtx, store, client, nil)
+		app.async.Go(func() { app.watchStore(runtimeCtx, app.runtimeGen, store) })
+	}
 	if app.clipboard.enabled {
 		app.async.Go(app.clipboard.run)
 	}

@@ -446,19 +446,29 @@ func (c *Client) ListTunnels(ctx context.Context, params *ListTunnelsParams) (*L
 	return &out, nil
 }
 
+// GetTunnel returns the visible properties of the tunnel with the given ID.
+// An empty result, including a tunnel outside the list scope, yields a 404 APIError.
 func (c *Client) GetTunnel(ctx context.Context, id string) (*TunnelProperties, error) {
+	id = strings.TrimSpace(id)
 	if id == "" {
-		return nil, fmt.Errorf("ID is required")
+		return nil, fmt.Errorf("tunnel ID is required")
 	}
-	b, _, err := c.apiDo(ctx, http.MethodGet, "/tunnels/"+url.PathEscape(id), nil, nil, nil, nil)
+	limit := 1
+	rows, err := c.ListTunnels(ctx, &ListTunnelsParams{Filters: &ListTunnelsFilters{ID: &id}, Limit: &limit})
 	if err != nil {
 		return nil, err
 	}
-	var t TunnelProperties
-	if err := json.Unmarshal(b, &t); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	if *rows == nil {
+		return nil, errors.New("expected a tunnel inventory array")
 	}
-	return &t, nil
+	if len(*rows) == 0 {
+		return nil, &APIError{StatusCode: http.StatusNotFound, Method: http.MethodGet, Path: "/tunnels", Message: "tunnel not found"}
+	}
+	tunnel := &(*rows)[0].TunnelProperties
+	if len(*rows) != 1 || (tunnel.ID != nil && *tunnel.ID != id) {
+		return nil, errors.New("unexpected result for tunnel ID filter")
+	}
+	return tunnel, nil
 }
 
 type eventConn interface {
@@ -475,9 +485,34 @@ func (c *Client) WatchWS(ctx context.Context, params *WatchParams, handler func(
 }
 
 func (c *Client) Watch(ctx context.Context, transport string, params *WatchParams, handler func(Event) error) error {
-	ec, err := c.openEventConn(ctx, transport, params)
+	if ctx == nil || handler == nil {
+		return errors.New("watch context and handler are required")
+	}
+	ctx, finish, err := c.beginDial(ctx)
 	if err != nil {
 		return err
+	}
+	defer finish()
+	return c.watch(ctx, transport, params, false, handler)
+}
+
+var errWatchTimeout = errors.New("engine watch timed out")
+
+func (c *Client) watch(ctx context.Context, transport string, params *WatchParams, requireDelimiter bool, handler func(Event) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(15*time.Second, func() { cancel(errWatchTimeout) })
+	ec, err := c.openEventConn(ctx, transport, params)
+	timer.Stop()
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return err
+	}
+	sse, isSSE := ec.(*sseConn)
+	if isSSE {
+		sse.requireDelimiter = requireDelimiter
 	}
 	stopClose := context.AfterFunc(ctx, func() {
 		_ = ec.Close()
@@ -492,7 +527,13 @@ func (c *Client) Watch(ctx context.Context, transport string, params *WatchParam
 			return context.Cause(ctx)
 		default:
 		}
+		if isSSE {
+			timer.Reset(75 * time.Second)
+		}
 		raw, err := ec.Read(ctx)
+		if isSSE {
+			timer.Stop()
+		}
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
@@ -550,9 +591,10 @@ func (c *Client) openEventConn(ctx context.Context, transport string, params *Wa
 }
 
 type sseConn struct {
-	resp *http.Response
-	rd   *bufio.Reader
-	buf  strings.Builder
+	requireDelimiter bool
+	resp             *http.Response
+	rd               *bufio.Reader
+	buf              strings.Builder
 }
 
 func (s *sseConn) Close() error { return s.resp.Body.Close() }
@@ -567,7 +609,10 @@ func (s *sseConn) Read(_ context.Context) ([]byte, error) {
 		return []byte(out), nil
 	}
 	for {
-		line, err := s.rd.ReadString('\n')
+		line, err := s.readLine()
+		if s.requireDelimiter && errors.Is(err, io.EOF) {
+			return nil, err
+		}
 		if err != nil && len(line) == 0 {
 			if errors.Is(err, io.EOF) {
 				if msg, _ := flush(); len(msg) > 0 {
@@ -599,6 +644,30 @@ func (s *sseConn) Read(_ context.Context) ([]byte, error) {
 	}
 }
 
+const maxWatchEventBytes = 16 << 20
+
+func (s *sseConn) readLine() (string, error) {
+	var line strings.Builder
+	for {
+		part, err := s.rd.ReadSlice('\n')
+		if len(part)+line.Len()+s.buf.Len() > maxWatchEventBytes {
+			return "", errors.New("engine watch event exceeds its size limit")
+		}
+		line.Write(part)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line.String(), err
+		}
+	}
+}
+
+type watchHTTPError struct {
+	message string
+	status  *APIError
+}
+
+func (e *watchHTTPError) Error() string { return e.message }
+func (e *watchHTTPError) Unwrap() error { return e.status }
+
 func (c *Client) openSSE(ctx context.Context, engine, token string, params *WatchParams) (eventConn, error) {
 	httpc, err := c.apiHttpClient()
 	if err != nil {
@@ -627,8 +696,9 @@ func (c *Client) openSSE(ctx context.Context, engine, token string, params *Watc
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("sse error (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		message := strings.TrimSpace(string(b))
+		return nil, &watchHTTPError{fmt.Sprintf("sse error (%d): %s", resp.StatusCode, message), &APIError{StatusCode: resp.StatusCode, Method: "GET", Path: "/sse", Message: message}}
 	}
 	return &sseConn{resp: resp, rd: bufio.NewReader(resp.Body)}, nil
 }
@@ -750,7 +820,8 @@ func (c *Client) openWS(ctx context.Context, engine, token string, params *Watch
 		if resp != nil {
 			statusCode := resp.StatusCode
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("websocket dial failed: %s (%d)", http.StatusText(statusCode), statusCode)
+			message := http.StatusText(statusCode)
+			return nil, &watchHTTPError{fmt.Sprintf("websocket dial failed: %s (%d)", message, statusCode), &APIError{StatusCode: statusCode, Method: "GET", Path: "/websocket", Message: message}}
 		}
 		return nil, fmt.Errorf("websocket dial failed: %w", err)
 	}
@@ -758,5 +829,6 @@ func (c *Client) openWS(ctx context.Context, engine, token string, params *Watch
 		_ = conn.Close()
 		return nil, fmt.Errorf("insecure websocket scheme %q is not supported", u.Scheme)
 	}
+	conn.SetReadLimit(maxWatchEventBytes)
 	return newWSConn(conn, watchWSPingInterval, watchWSReadTimeout), nil
 }

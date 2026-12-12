@@ -45,7 +45,7 @@ instead. For a private Engine CA, configure that trust before connecting.
 
 ## Serve a published HTTP route
 
-Install Go 1.27.4 or newer for this version of the SDK. From an empty
+Install Go 1.27.5 or newer for this version of the SDK. From an empty
 application directory, initialize the module and add the SDK.
 
 ```sh

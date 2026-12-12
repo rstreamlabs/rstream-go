@@ -3,11 +3,12 @@
 package rstream
 
 type ClientProperties struct {
-	ID              string            `json:"id"`
-	Status          string            `json:"status"`
+	ID              string            `json:"id,omitempty"`
+	Status          string            `json:"status,omitempty"`
 	UserID          *string           `json:"user_id,omitempty"`
 	WorkspaceID     *string           `json:"workspace_id,omitempty"`
 	ProjectID       *string           `json:"project_id,omitempty"`
+	Endpoint        *string           `json:"endpoint,omitempty"`
 	ClusterID       *string           `json:"cluster_id,omitempty"`
 	Plan            *string           `json:"plan,omitempty"`
 	Provider        *string           `json:"provider,omitempty"`
