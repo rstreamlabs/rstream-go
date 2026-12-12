@@ -24,7 +24,16 @@ func TestEngineTokenIssuerFromEnv(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("RSTREAM_CONFIG", writeTestConfig(t, Config{Version: 1}))
+	t.Setenv("RSTREAM_CONFIG", writeTestConfig(t, Config{
+		Version: 1,
+		Environments: []Environment{{
+			APIURL: DefaultAPIURL(),
+			Auth:   &Auth{Token: &Token{Storage: &TokenStorage{Kind: TokenStorageInline, Value: "login"}}},
+		}},
+	}))
+	if saved, err := NewEngineTokenIssuerFromEnv(); err != nil || saved.ControlPlane == nil {
+		t.Fatalf("login without project: %v", err)
+	}
 	t.Setenv("RSTREAM_ENGINE", "p.example.test:443")
 	t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "device")
 	if _, err := NewEngineTokenIssuerFromEnv(); err == nil || !strings.Contains(err.Error(), "RSTREAM_API_URL") {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"os"
-	"strings"
 
 	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/controlplane"
@@ -39,7 +38,7 @@ func NewEngineTokenIssuerFromEnv() (*rstream.EngineTokenIssuer, error) {
 	if r.HasMTLS() || r.Token == "" {
 		return nil, errors.New("token issuance requires an application key or a managed bearer")
 	}
-	if env.APIURL == "" && (env.Token != "" || r.Context == nil || strings.TrimSpace(r.Context.APIURL) == "") {
+	if !r.managedToken {
 		return nil, errors.New("set RSTREAM_API_URL for the bearer authorized to delegate")
 	}
 	api, err := url.Parse(r.APIURL)

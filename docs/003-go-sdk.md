@@ -217,7 +217,7 @@ return issuer.CreateToken(ctx, rstream.EngineTokenGrant{
 ```
 
 With `RSTREAM_CLIENT_ID` and `RSTREAM_CLIENT_SECRET`, the issuer signs locally.
-Otherwise it uses a managed context or a bearer configured with
+Otherwise it uses a saved login, a managed context or a bearer configured with
 `RSTREAM_AUTHENTICATION_TOKEN` and `RSTREAM_API_URL`. Delegation requires
 `account.tokens.create`. To choose the authority explicitly, use
 `ApplicationCredentials.SignToken` or `controlplane.Client.CreateToken`.
