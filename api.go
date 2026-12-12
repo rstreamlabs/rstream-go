@@ -363,8 +363,12 @@ func (c *Client) Login(ctx context.Context) (*string, error) {
 	if (c.Token == nil || *c.Token == "") && !tlsConfigHasClientCertificate(c.TLSClientConfig) {
 		return nil, errors.New("engine authentication requires a token or client certificate")
 	}
-	if _, _, err := c.apiDo(ctx, http.MethodGet, "/auth", nil, nil, engine, c.Token); err != nil {
+	_, status, err := c.apiDo(ctx, http.MethodGet, "/auth", nil, nil, engine, c.Token)
+	if err != nil {
 		return nil, fmt.Errorf("login failed: %w", err)
+	}
+	if status != http.StatusNoContent {
+		return nil, fmt.Errorf("login failed: expected HTTP 204 from the Engine identity check, got %d", status)
 	}
 	return engine, nil
 }

@@ -9,8 +9,13 @@ relay when peers cannot establish a direct path.
 ## Use a certificate with the Engine API
 
 Start with a [certificate-authenticated context](002-cli-workflow.md#authenticate-an-agent-with-mtls).
-Use the normal project Engine address. On Engines serving `GET /api/auth`, `client.Login(ctx)` verifies the configured bearer or certificate, including identities without list access. Discovery verifies the project's
-HTTPS endpoint before sending credentials. If the deployment provisions the
+Use the normal project Engine address. `client.Login(ctx)` verifies the
+configured bearer or certificate without requiring access to client or tunnel
+lists. It expects HTTP 204 from `GET /api/auth`. Older Engines without that
+endpoint return HTTP 404. The SDK preserves the status in `*rstream.APIError`.
+
+Discovery verifies the project's HTTPS endpoint before sending credentials.
+If the deployment provisions the
 certificate-authenticated API URL explicitly, set `ClientOptions.MTLSAPIURL`
 to its HTTPS `/api` URL for the same project and keep certificate verification
 enabled. To test the configured identity, use [the Go inventory example](../examples/README.md#choose-another-example)
