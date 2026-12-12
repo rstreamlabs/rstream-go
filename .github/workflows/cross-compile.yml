@@ -5,7 +5,7 @@ on:
     branches:
       - main
     tags:
-      - "v*"
+      - "candidate-v*"
 env:
   CHANNEL: "${{ github.ref_type == 'tag' && 'stable' || 'dev' }}"
   PACKAGE_NAME: "rstream"
@@ -33,11 +33,11 @@ jobs:
       - shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^v?[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$VERSION" =~ ^candidate-v[0-9]+(\.[0-9]+){2}$ ]]; then
             echo "invalid release tag: $VERSION" >&2
             exit 1
           fi
-          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION#candidate-v}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -79,11 +79,11 @@ jobs:
         if: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^v?[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$VERSION" =~ ^candidate-v[0-9]+(\.[0-9]+){2}$ ]]; then
             echo "invalid release tag: $VERSION" >&2
             exit 1
           fi
-          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION#candidate-v}" >> "$GITHUB_ENV"
       - name: Install dependencies
         shell: bash
         run: |
