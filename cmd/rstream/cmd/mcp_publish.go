@@ -203,6 +203,11 @@ func handleMCPHTTP(w http.ResponseWriter, r *http.Request, logger *slog.Logger) 
 		writeMCPHTTPJSON(w, http.StatusBadRequest, mcpResponse{JSONRPC: "2.0", Error: &mcpError{Code: -32700, Message: "parse error"}})
 		return
 	}
+	versions := r.Header.Values("MCP-Protocol-Version")
+	if message.Method != "initialize" && len(versions) != 0 && (len(versions) != 1 || versions[0] != mcpProtocolVersion) {
+		writeMCPHTTPJSON(w, http.StatusBadRequest, mcpResponse{JSONRPC: "2.0", ID: message.ID, Error: &mcpError{Code: -32600, Message: "Unsupported MCP protocol version."}})
+		return
+	}
 	if message.ID == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
