@@ -13,11 +13,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -246,5 +248,58 @@ func TestTURNAppPublicKeyFetchIsBoundedAnonymousAndVerified(t *testing.T) {
 				t.Fatal("unsafe keyring response accepted")
 			}
 		})
+	}
+}
+
+func TestTURNUnavailableKeyringUsesManagedIssuanceOnlyInAutoMode(t *testing.T) {
+	fixture := readLocalTURNFixture(t)
+	var keyringStatus atomic.Int32
+	keyringStatus.Store(http.StatusServiceUnavailable)
+	keyring := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("public keyring received credentials")
+		}
+		w.WriteHeader(int(keyringStatus.Load()))
+	}))
+	defer keyring.Close()
+	var issued atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issued.Add(1)
+		_, _ = io.WriteString(w, turnTestAPIResponse)
+	}))
+	defer api.Close()
+	opts := CreateTURNCredentialsOptions{APIURL: api.URL, TURNKeyringBaseURL: keyring.URL, HTTPClient: keyring.Client(), ProjectEndpoint: "project", ClusterDomain: "relay.test", ClientID: fixture.APP.ClientID, ClientSecret: fixture.APP.ClientSecret}
+	_, err := CreateTURNCredentials(t.Context(), opts)
+	if err != nil || issued.Load() != 1 {
+		t.Fatalf("auto issuance calls=%d err=%v", issued.Load(), err)
+	}
+	opts.Mode = modePtr(TURNCredentialModeAPP)
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil || issued.Load() != 1 {
+		t.Fatal("explicit mode changed authority")
+	}
+	opts.Mode = nil
+	keyringStatus.Store(http.StatusForbidden)
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil || issued.Load() != 1 {
+		t.Fatal("keyring denial changed authority")
+	}
+}
+
+func TestTURNLocalModeNeverContactsIssuersOrKeyring(t *testing.T) {
+	fixture := readLocalTURNFixture(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("offline mode made a network request") }))
+	defer server.Close()
+	mode := TURNCredentialModeLocal
+	opts := CreateTURNCredentialsOptions{Mode: &mode, APIURL: server.URL, HTTPClient: server.Client(), ProjectEndpoint: fixture.ProjectEndpoint, TURNDomain: fixture.Domain, TURNRealm: fixture.Realm, Token: "opaque"}
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil {
+		t.Fatal("opaque token accepted offline")
+	}
+	opts.Token = ""
+	opts.ClientID, opts.ClientSecret = fixture.APP.ClientID, fixture.APP.ClientSecret
+	if _, err := CreateTURNCredentials(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "public key") {
+		t.Fatalf("missing public key: %v", err)
+	}
+	opts.TURNServerPublicKeyHex = fixture.APP.ServerPublicKeyHex
+	if result, err := CreateTURNCredentials(t.Context(), opts); err != nil || !strings.Contains(result.Username, ":app:") {
+		t.Fatalf("derive offline: %v", err)
 	}
 }

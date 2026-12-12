@@ -191,8 +191,6 @@ func TestAPIClientRoundTripAgainstLocalTLSServer(t *testing.T) {
 				t.Fatalf("tunnel params query = %q", got)
 			}
 			_, _ = w.Write([]byte(`[{"id":"tunnel-1","status":"online","client_id":"client-1"}]`))
-		case "/api/tunnels/tunnel%2Fwith%20space":
-			_, _ = w.Write([]byte(`{"id":"tunnel/with space","name":"demo"}`))
 		case "/api/raw":
 			if r.Method != http.MethodPost {
 				t.Fatalf("method = %s", r.Method)
@@ -233,16 +231,64 @@ func TestAPIClientRoundTripAgainstLocalTLSServer(t *testing.T) {
 	if len(*tunnels) != 1 || (*tunnels)[0].ID == nil || *(*tunnels)[0].ID != "tunnel-1" {
 		t.Fatalf("ListTunnels() = %#v", tunnels)
 	}
-	tunnel, err := client.GetTunnel(t.Context(), "tunnel/with space")
-	if err != nil {
-		t.Fatalf("GetTunnel() error = %v", err)
-	}
-	if tunnel.ID == nil || *tunnel.ID != "tunnel/with space" || tunnel.Name == nil || *tunnel.Name != "demo" {
-		t.Fatalf("GetTunnel() = %#v", tunnel)
-	}
 	body := strings.NewReader(`{"hello":"world"}`)
 	if data, status, err := client.apiDo(t.Context(), http.MethodPost, "/raw", nil, body, nil, nil); err != nil || status != http.StatusOK || string(data) != `{"ok":true}` {
 		t.Fatalf("apiDo(raw) = %q, %d, %v", data, status, err)
+	}
+}
+
+func TestGetTunnelUsesFilteredInventory(t *testing.T) {
+	const id = "tunnel/with space?x=1"
+	for _, tc := range []struct {
+		name        string
+		body        string
+		status      int
+		wantStatus  int
+		wantID      bool
+		wantInvalid bool
+	}{
+		{"visible", `[{"id":"tunnel/with space?x=1","name":"demo"}]`, 200, 0, true, false},
+		{"projected", `[{"name":"demo"}]`, 200, 0, false, false},
+		{"absent", `[]`, 200, 404, false, false},
+		{"denied", `forbidden`, 403, 403, false, false},
+		{"unexpected id", `[{"id":"other"}]`, 200, 0, false, true},
+		{"null", `null`, 200, 0, false, true},
+		{"too many", `[{},{}]`, 200, 0, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/tunnels" {
+					http.NotFound(w, r)
+					return
+				}
+				var params ListTunnelsParams
+				if err := json.Unmarshal([]byte(r.URL.Query().Get("params")), &params); err != nil || params.Filters == nil || params.Filters.ID == nil || *params.Filters.ID != id || params.Limit == nil || *params.Limit != 1 {
+					t.Errorf("unexpected list params %q", r.URL.RawQuery)
+					http.Error(w, "bad params", http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			client := testAPIClient(server, "token")
+			defer client.Close()
+			got, err := client.GetTunnel(t.Context(), id)
+			switch {
+			case tc.wantInvalid:
+				var apiErr *APIError
+				if err == nil || errors.As(err, &apiErr) || got != nil {
+					t.Fatalf("invalid result accepted: %#v, %v", got, err)
+				}
+			case tc.wantStatus != 0:
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != tc.wantStatus || got != nil {
+					t.Fatalf("GetTunnel() = %#v, %v; want HTTP %d", got, err, tc.wantStatus)
+				}
+			case err != nil || got == nil || got.Name == nil || *got.Name != "demo" || (got.ID != nil) != tc.wantID || (got.ID != nil && *got.ID != id):
+				t.Fatalf("GetTunnel() = %#v, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -554,7 +600,7 @@ func TestAPIClientErrors(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/clients":
 			_, _ = w.Write([]byte(`not-json`))
-		case "/api/tunnels/missing":
+		case "/api/tunnels":
 			http.Error(w, "missing tunnel", http.StatusNotFound)
 		default:
 			http.Error(w, "", http.StatusTeapot)
@@ -887,4 +933,52 @@ func testAPIClient(server *httptest.Server, token string) *Client {
 
 func testAPIEngine(server *httptest.Server) string {
 	return strings.TrimPrefix(server.URL, "https://")
+}
+
+func TestLoginUsesCertificateDiscoveryWithoutBearer(t *testing.T) {
+	f := newDiscoveryFixture(t, nil, true, false)
+	f.dedicated.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/auth" || r.Header.Get("Authorization") != "" || len(r.TLS.PeerCertificates) != 1 {
+			t.Error("unexpected identity probe")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if _, err := f.client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.discoveries.Load() != 1 {
+		t.Fatal("certificate authority was not discovered")
+	}
+}
+
+func TestLoginRequiresEngineConfirmation(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusAccepted, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/auth" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, "<html>Sign in</html>")
+			}))
+			defer server.Close()
+			client := testAPIClient(server, "device")
+			defer client.Close()
+			engine, err := client.Login(t.Context())
+			if err == nil || engine != nil {
+				t.Fatalf("unexpected login success on HTTP %d", status)
+			}
+			if status >= 400 {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
+					t.Fatalf("expected API error with status %d, got %v", status, err)
+				}
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("identity probe made %d requests, want one", got)
+			}
+		})
+	}
 }

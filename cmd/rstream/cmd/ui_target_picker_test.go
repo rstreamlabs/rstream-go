@@ -349,3 +349,42 @@ func TestUIActivateRuntimeRejectsIncompleteResult(t *testing.T) {
 		t.Fatalf("activation message = %q", app.state.Message)
 	}
 }
+
+func TestUIStartsInPickerWithoutSelectedEngine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	app, err := newUIAppWithScreen(screen, ctx, cancel, nil, newUIStore("sse"), &resolvedRuntime{ConfigPath: path}, newUIRuntimeResolver(path, uiRuntimeOptions{}), uiConnectionInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.activePage != uiPageTargetPicker || app.targetPicker.mode != uiTargetProject || app.runtimeDone != nil {
+		t.Fatalf("page %q, picker %#v, runtime %v", app.activePage, app.targetPicker, app.runtimeDone)
+	}
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	if err := postUIEventWithBackpressure(screen, tcell.NewEventKey(tcell.KeyRune, 'q', tcell.ModNone), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("picker did not exit")
+	}
+}
+
+type unavailableUITerminal struct{ tcell.Screen }
+
+func (unavailableUITerminal) Init() error { return errors.New("terminal unavailable") }
+func TestUIReportsTerminalSetupError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := newUIAppWithScreen(unavailableUITerminal{tcell.NewSimulationScreen("UTF-8")}, ctx, cancel, nil, newUIStore("sse"), &resolvedRuntime{}, nil, uiConnectionInfo{})
+	if err == nil || !strings.Contains(err.Error(), "terminal unavailable") {
+		t.Fatalf("got %v", err)
+	}
+}

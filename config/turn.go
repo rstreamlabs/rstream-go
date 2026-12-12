@@ -104,9 +104,13 @@ func CreateTURNCredentialsFromEnv(
 	if resolution.Resolved.HasMTLS() && client == nil {
 		return nil, errors.New("an Engine address is required for certificate TURN issuance")
 	}
+	apiURL := resolution.Resolved.APIURL
+	if resolvedMode == nil && !resolution.Resolved.managedToken {
+		apiURL = ""
+	}
 	return rstream.CreateTURNCredentials(ctx, rstream.CreateTURNCredentialsOptions{
 		Client:              client,
-		APIURL:              resolution.Resolved.APIURL,
+		APIURL:              apiURL,
 		Token:               resolution.Resolved.Token,
 		ProjectID:           strings.TrimSpace(resolvedOpts.ProjectID),
 		ProjectEndpoint:     projectEndpoint,
