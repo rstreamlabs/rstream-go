@@ -299,3 +299,29 @@ func strconvQuote(value string) string {
 	payload, _ := json.Marshal(value)
 	return string(payload)
 }
+
+func TestMCPRuntimeStatusReportsResolvedAPIContracts(t *testing.T) {
+	t.Setenv("RSTREAM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("RSTREAM_API_URL", "https://control.example.test")
+	t.Setenv("RSTREAM_ENGINE", "edge.example.test:8443")
+	t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "")
+	result, err := mcpRuntimeStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Contracts map[string]string `json:"api_contracts"`
+	}
+	if err := json.Unmarshal([]byte(mcpResultText(t, result)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"control_plane_openapi": "https://control.example.test/api/openapi.json",
+		"engine_openapi":        "https://edge.example.test:8443/api/openapi.json",
+		"engine_reference":      "https://rstream.io/api/engine/openapi.json",
+	} {
+		if got := payload.Contracts[name]; got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
