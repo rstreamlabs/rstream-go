@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.39.0](https://github.com/rstreamlabs/rstream-go/compare/v1.38.2...v1.39.0) (2026-12-06)
+
+
+### Features
+
+* **mcp:** embed shared Control plane contracts ([c221263](https://github.com/rstreamlabs/rstream-go/commit/c221263c8eb6dfe15d3cae9e5c580d70fe4d69cf))
+* **mcp:** embed shared Control plane contracts ([65de461](https://github.com/rstreamlabs/rstream-go/commit/65de46118956367234a6e87f2c646c8b4d694cd2))
+* **mcp:** expose API contracts and align TURN schemas ([69aff4d](https://github.com/rstreamlabs/rstream-go/commit/69aff4dbe7b7dce5524423ef02e14bf548c06272))
+
+
+### Bug Fixes
+
+* **mcp:** answer pings during concurrent tool calls and validate HTTP versions ([aa27751](https://github.com/rstreamlabs/rstream-go/commit/aa277513fed4883adf0c7b907f0866b268086816))
+
+## [1.38.2](https://github.com/rstreamlabs/rstream-go/compare/v1.38.1...v1.38.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **examples:** fit nested QUIC packets in the datagram tunnel ([7d35f8d](https://github.com/rstreamlabs/rstream-go/commit/7d35f8db28897ef0b0a6196bcf0bc74f16e56b86))
+* reconcile Docker tunnels after missed events and withdraw the last removed route ([#211](https://github.com/rstreamlabs/rstream-go/issues/211)) ([ac59803](https://github.com/rstreamlabs/rstream-go/commit/ac59803ca437a0916eb2b6d8592b4ca1d08e0049))
+* join reconciler shutdown and bound discovery retries ([#210](https://github.com/rstreamlabs/rstream-go/issues/210)) ([e650cca](https://github.com/rstreamlabs/rstream-go/commit/e650cca34edd96c22d1d1e7d580e28c7bbc51e24))
+* recover tunnels after transport and Docker discovery outages ([#209](https://github.com/rstreamlabs/rstream-go/issues/209)) ([770ed58](https://github.com/rstreamlabs/rstream-go/commit/770ed5817518f4d4f44166da33fb0460bef925fe))
+
 ## [1.38.1](https://github.com/rstreamlabs/rstream-go/compare/v1.38.0...v1.38.1) (2026-11-20)
 
 

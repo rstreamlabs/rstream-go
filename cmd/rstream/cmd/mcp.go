@@ -350,6 +350,14 @@ func serveMCPWithHandler(ctx context.Context, input io.Reader, output io.Writer,
 				}
 				continue
 			}
+			if result.Envelope.Message.Method == "ping" {
+				registry.complete(key)
+				requestCancel()
+				if err := writer.write(serverCtx, mcpPingResponse(result.Envelope.Message.ID), result.Envelope.Framing); err != nil {
+					return finish(err, true)
+				}
+				continue
+			}
 			job := mcpRequestJob{Context: requestCtx, Cancel: requestCancel, Key: key, Message: result.Envelope.Message, Framing: result.Envelope.Framing}
 			select {
 			case jobs <- job:
@@ -633,6 +641,10 @@ func writeMCPResponseWithFraming(output io.Writer, response mcpResponse, framing
 	_, err = output.Write(payload)
 	return err
 }
+func mcpPingResponse(id json.RawMessage) mcpResponse {
+	return mcpResponse{JSONRPC: "2.0", ID: id, Result: struct{}{}}
+}
+
 func handleMCPMessage(ctx context.Context, message mcpMessage) mcpResponse {
 	response := mcpResponse{JSONRPC: "2.0", ID: message.ID}
 	if protocolErr := validateMCPMessage(message); protocolErr != nil {
@@ -641,6 +653,8 @@ func handleMCPMessage(ctx context.Context, message mcpMessage) mcpResponse {
 		return response
 	}
 	switch message.Method {
+	case "ping":
+		return mcpPingResponse(message.ID)
 	case "initialize":
 		if !validMCPInitializeParams(message.Params) {
 			response.Error = &mcpError{Code: -32602, Message: mcpErrorMessage(-32602)}
@@ -761,7 +775,7 @@ func mcpTools() []map[string]any {
 		mcpTool("rstream_project_usage", "Return current-period tunnel and TURN bandwidth usage for a tunnel project.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID.")}, []string{"project_id"}),
 		mcpTool("rstream_project_plan_get", "Return a tunnel project's current plan, feature list, and quota metadata before using plan-gated features.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID.")}, []string{"project_id"}),
 		mcpTool("rstream_project_turn_usage", "Return TURN relay usage breakdowns for the last 30 days.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID.")}, []string{"project_id"}),
-		mcpTool("rstream_project_turn_credentials_create", "Create short-lived TURN credentials for a tunnel project after explicit user approval. The response contains TURN secrets; do not log or paste it unless the user explicitly needs the credential material.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID. Required unless project_endpoint is provided."), "project_endpoint": mcpStringSchema("Tunnel project endpoint. Required unless project_id is provided."), "ttl_seconds": map[string]any{"type": "number", "description": "Optional credential TTL in seconds, between 1 and 3600."}}, []string{}),
+		mcpTool("rstream_project_turn_credentials_create", "Create short-lived TURN credentials for a tunnel project after explicit user approval. The response contains TURN secrets; do not log or paste it unless the user explicitly needs the credential material.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID. Required unless project_endpoint is provided."), "project_endpoint": mcpStringSchema("Tunnel project endpoint. Required unless project_id is provided."), "ttl_seconds": mcpTURNTTLSchema()}, []string{}),
 		mcpTool("rstream_project_domains_list", "List stable custom domains configured on a tunnel project.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID."), "q": mcpStringSchema("Optional domain search query."), "page": map[string]any{"type": "number", "description": "Optional result page."}, "page_size": map[string]any{"type": "number", "description": "Optional page size."}, "sort": mcpStringSchema("Optional sort key."), "order": mcpStringSchema("Optional sort direction.")}, []string{"project_id"}),
 		mcpTool("rstream_project_domain_create", "Attach a custom domain to a tunnel project after explicit user approval.", map[string]any{"project_id": mcpStringSchema("Tunnel project ID."), "hostname": mcpStringSchema("Custom hostname or wildcard base domain to attach."), "kind": map[string]any{"type": "string", "description": "Optional domain kind. Defaults to hostname.", "enum": []string{"hostname", "wildcard"}}, "certificate_validation": map[string]any{"type": "string", "description": "Optional certificate validation method. Defaults to TLS-ALPN-01 for hostnames and DNS-01 for wildcards.", "enum": []string{"tls_alpn_01", "dns_01"}}}, []string{"project_id", "hostname"}),
 		mcpTool("rstream_project_domain_get", "Return verification and DNS details for a project domain.", mcpProjectDomainSelectorProperties(), []string{"project_id"}),
@@ -948,8 +962,12 @@ func mcpToolOutputSchema(name string) map[string]any {
 		return mcpObjectOutputSchema(map[string]any{"authenticated": map[string]any{"type": "boolean"}, "status": mcpStringSchema("Login status."), "id": mcpStringSchema("Local auth session ID."), "next_poll_after_seconds": map[string]any{"type": "number"}, "expires_at": mcpStringSchema("Login request expiry time.")}, "authenticated", "status")
 	case "rstream_context_list":
 		return mcpListOutputSchema("contexts", "Configured local rstream contexts.")
-	case "rstream_context_get", "rstream_project_creation_options", "rstream_project_webhook_delivery_get", "rstream_project_usage", "rstream_project_plan_get", "rstream_project_turn_usage", "rstream_project_turn_credentials_create", "rstream_project_domain_create", "rstream_project_domain_get", "rstream_project_domain_delete", "rstream_project_domain_verify", "rstream_project_domain_connect", "rstream_project_tcp_address_reserve", "rstream_project_tcp_address_release", "rstream_project_settings_get", "rstream_project_settings_patch", "rstream_project_settings_reset", "rstream_local_tunnel_stop":
+	case "rstream_context_get", "rstream_project_creation_options", "rstream_project_webhook_delivery_get", "rstream_project_usage", "rstream_project_plan_get", "rstream_project_turn_usage", "rstream_project_domain_delete", "rstream_project_domain_connect", "rstream_project_tcp_address_reserve", "rstream_project_tcp_address_release", "rstream_project_settings_get", "rstream_project_settings_patch", "rstream_project_settings_reset", "rstream_local_tunnel_stop":
 		return mcpObjectOutputSchema(nil)
+	case "rstream_project_turn_credentials_create":
+		return mcpSharedControlPlane.TURNCredentials
+	case "rstream_project_domain_create", "rstream_project_domain_get", "rstream_project_domain_verify":
+		return mcpSharedControlPlane.ProjectDomain
 	case "rstream_project_create":
 		return map[string]any{"type": "object", "properties": map[string]any{"action": mcpStringSchema("Project creation action."), "project": map[string]any{"type": "object"}, "checkout": map[string]any{"type": "object"}}, "required": []string{"action"}, "additionalProperties": true}
 	case "rstream_project_update":
@@ -971,7 +989,7 @@ func mcpToolOutputSchema(name string) map[string]any {
 	case "rstream_runtime_prepare":
 		return map[string]any{"type": "object", "properties": map[string]any{"ready": map[string]any{"type": "boolean"}, "needs_login": map[string]any{"type": "boolean"}, "changed": map[string]any{"type": "boolean"}, "project": map[string]any{"type": "object"}, "context": map[string]any{"type": "object"}, "login": map[string]any{"type": "object"}}, "required": []string{"ready"}, "additionalProperties": true}
 	case "rstream_runtime_status":
-		return map[string]any{"type": "object", "properties": map[string]any{"ready": map[string]any{"type": "boolean"}, "needs_login": map[string]any{"type": "boolean"}, "needs_context": map[string]any{"type": "boolean"}, "suggested_next_tool": mcpStringSchema("Recommended next MCP tool."), "selected_context": mcpStringSchema("Selected local context."), "engine": mcpStringSchema("Resolved engine endpoint."), "agent_guidance": map[string]any{"type": "object", "description": "Non-secret product guidance for SDK selection and self-hosted CE boundaries."}}, "required": []string{"ready"}, "additionalProperties": true}
+		return map[string]any{"type": "object", "properties": map[string]any{"ready": map[string]any{"type": "boolean"}, "needs_login": map[string]any{"type": "boolean"}, "needs_context": map[string]any{"type": "boolean"}, "suggested_next_tool": mcpStringSchema("Recommended next MCP tool."), "selected_context": mcpStringSchema("Selected local context."), "engine": mcpStringSchema("Resolved engine endpoint."), "agent_guidance": map[string]any{"type": "object", "description": "Non-secret product guidance for SDK selection and self-hosted CE boundaries."}, "api_contracts": mcpObjectOutputSchema(map[string]any{"control_plane_openapi": mcpStringSchema("OpenAPI URL on the configured Control plane."), "engine_openapi": mcpStringSchema("OpenAPI URL on the selected Engine's ordinary authority."), "engine_reference": mcpStringSchema("Public Engine reference document.")}, "engine_reference")}, "required": []string{"ready"}, "additionalProperties": true}
 	case "rstream_local_tunnel_expose":
 		return map[string]any{"type": "object", "properties": map[string]any{"id": mcpStringSchema("Local tunnel ID."), "url": mcpStringSchema("Published URL or private rstrm target."), "pid": map[string]any{"type": "number"}, "protocol": mcpStringSchema("Resolved tunnel protocol."), "publish": map[string]any{"type": "boolean"}, "token_auth": map[string]any{"type": "boolean"}, "rstream_auth": map[string]any{"type": "boolean"}, "challenge_mode": map[string]any{"type": "boolean"}, "cleanup_tool": mcpStringSchema("MCP tool to call for cleanup."), "cleanup_id": mcpStringSchema("Local tunnel ID to pass to cleanup_tool.")}, "required": []string{"id", "url", "cleanup_tool", "cleanup_id"}, "additionalProperties": true}
 	case "rstream_local_tunnel_list":

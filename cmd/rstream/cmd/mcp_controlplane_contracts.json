@@ -1,0 +1,79 @@
+{
+  "turnTTL": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 3600
+  },
+  "turnCredentials": {
+    "type": "object",
+    "properties": {
+      "username": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "credential": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "urls": {
+        "minItems": 1,
+        "maxItems": 16,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 2048,
+          "format": "uri"
+        }
+      },
+      "ttl": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3600
+      }
+    },
+    "required": [
+      "username",
+      "credential",
+      "urls",
+      "ttl"
+    ],
+    "additionalProperties": false
+  },
+  "projectDomain": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "hostname": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "hostname",
+          "wildcard"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "pending_verification",
+          "pending_configuration",
+          "active",
+          "verified",
+          "misconfigured"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "hostname",
+      "kind",
+      "status"
+    ],
+    "additionalProperties": {}
+  }
+}
