@@ -934,3 +934,51 @@ func testAPIClient(server *httptest.Server, token string) *Client {
 func testAPIEngine(server *httptest.Server) string {
 	return strings.TrimPrefix(server.URL, "https://")
 }
+
+func TestLoginUsesCertificateDiscoveryWithoutBearer(t *testing.T) {
+	f := newDiscoveryFixture(t, nil, true, false)
+	f.dedicated.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/auth" || r.Header.Get("Authorization") != "" || len(r.TLS.PeerCertificates) != 1 {
+			t.Error("unexpected identity probe")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if _, err := f.client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.discoveries.Load() != 1 {
+		t.Fatal("certificate authority was not discovered")
+	}
+}
+
+func TestLoginRequiresEngineConfirmation(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusAccepted, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/auth" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, "<html>Sign in</html>")
+			}))
+			defer server.Close()
+			client := testAPIClient(server, "device")
+			defer client.Close()
+			engine, err := client.Login(t.Context())
+			if err == nil || engine != nil {
+				t.Fatalf("unexpected login success on HTTP %d", status)
+			}
+			if status >= 400 {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
+					t.Fatalf("expected API error with status %d, got %v", status, err)
+				}
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("identity probe made %d requests, want one", got)
+			}
+		})
+	}
+}
