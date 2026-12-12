@@ -145,3 +145,55 @@ func TestCreateTURNCredentialsFromEnvFallsBackToAPIWithoutTURNContext(t *testing
 		t.Fatalf("unexpected response: %+v", res)
 	}
 }
+
+func TestTURNBearerOverrideDoesNotInheritControlPlaneTarget(t *testing.T) {
+	clearRstreamEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("forwarded an unbound token to the saved Control plane")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	path := writeTestConfig(t, Config{
+		Version:  1,
+		Defaults: Defaults{Context: &DefaultContext{Name: "saved"}},
+		Contexts: []Context{{Name: "saved", APIURL: server.URL, ProjectEndpoint: "abc12345"}},
+	})
+	for _, source := range []string{"option", "environment"} {
+		t.Run(source, func(t *testing.T) {
+			options := TURNCredentialsEnvOptions{ConfigPath: path}
+			if source == "option" {
+				options.Token = "device"
+			} else {
+				t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "device")
+			}
+			_, err := CreateTURNCredentialsFromEnv(t.Context(), options)
+			if err == nil || !strings.Contains(err.Error(), "API URL") {
+				t.Fatalf("want missing API URL, got %v", err)
+			}
+		})
+	}
+}
+
+func TestTURNManagedBearerSelection(t *testing.T) {
+	stored := Config{Version: 1, Environments: []Environment{{
+		APIURL: DefaultAPIURL(),
+		Auth:   &Auth{Token: &Token{Storage: &TokenStorage{Kind: TokenStorageInline, Value: "login"}}},
+	}}}
+	for _, tc := range []struct {
+		name   string
+		token  string
+		apiURL string
+		want   bool
+	}{
+		{"login without project", "", "", true},
+		{"overriding token without issuer", "device", "", false},
+		{"explicit managed bearer", "backend", "https://api.example.test", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Resolve(ResolveInput{Config: stored, EnvToken: tc.token, EnvAPIURL: tc.apiURL, RequireToken: true})
+			if err != nil || got.managedToken != tc.want {
+				t.Fatalf("managed = %t, want %t, err = %v", got.managedToken, tc.want, err)
+			}
+		})
+	}
+}

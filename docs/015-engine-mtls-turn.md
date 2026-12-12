@@ -55,6 +55,10 @@ credentials, err := config.CreateTURNCredentialsFromEnv(ctx, config.TURNCredenti
 | Explicit `local` mode | Derives credentials offline using a PAT or application key. Application derivation requires `TURNServerPublicKeyHex`. Missing inputs return an error before any network request. |
 | Explicit `api`, `engine`, `pat` or `app` mode | The specified issuer or derivation method is used. Local application derivation uses the client ID, PKCS#8 DER-hex secret and a relay realm key. |
 
+A token supplied directly or through `RSTREAM_AUTHENTICATION_TOKEN` does
+not inherit a saved login’s Control plane URL. Set `APIURL` or
+`RSTREAM_API_URL` to authorize that destination in automatic mode.
+
 Automatic API issuance has a ten-second total budget by default, with up to
 five seconds for the Control plane. If the public keyring is temporarily unavailable, automatic APP mode can obtain issued credentials. An explicit relay public key keeps local APP derivation offline.
 

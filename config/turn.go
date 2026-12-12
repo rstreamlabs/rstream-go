@@ -105,13 +105,8 @@ func CreateTURNCredentialsFromEnv(
 		return nil, errors.New("an Engine address is required for certificate TURN issuance")
 	}
 	apiURL := resolution.Resolved.APIURL
-	// A cached endpoint alone does not bind an Engine bearer to the default API.
-	if resolvedMode == nil && client != nil && strings.TrimSpace(resolvedOpts.APIURL) == "" {
-		env := ReadEnv()
-		selected := resolution.Resolved.Context
-		if env.APIURL == "" && (env.Token != "" || resolvedOpts.Token != "" || selected == nil || selected.APIURL == "") {
-			apiURL = ""
-		}
+	if resolvedMode == nil && !resolution.Resolved.managedToken {
+		apiURL = ""
 	}
 	return rstream.CreateTURNCredentials(ctx, rstream.CreateTURNCredentialsOptions{
 		Client:              client,

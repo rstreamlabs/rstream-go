@@ -122,7 +122,7 @@ func CreateTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOption
 func createAPITURNCredentials(ctx context.Context, opts CreateTURNCredentialsOptions, token string) (*TURNCredentials, error) {
 	apiURL := strings.TrimSpace(opts.APIURL)
 	if apiURL == "" {
-		return nil, errors.New("API URL is required for TURN API mode")
+		return nil, errors.New("set a Control plane API URL to request TURN credentials from that issuer")
 	}
 	projectID := strings.TrimSpace(opts.ProjectID)
 	projectEndpoint := strings.TrimSpace(opts.ProjectEndpoint)
