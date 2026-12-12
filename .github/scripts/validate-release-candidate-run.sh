@@ -24,7 +24,7 @@ jq --exit-status \
        .conclusion == "success" and
        .actor.login == $allowed_actor and
        .head_repository.full_name == $repository and
-       (.head_branch | type == "string" and test("^v[0-9]+(\\.[0-9]+){2}$")) and
+       (.head_branch | type == "string" and test("^(candidate-)?v[0-9]+(\\.[0-9]+){2}\\z")) and
        (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
     then .
     else error("workflow run is not an approved release candidate")

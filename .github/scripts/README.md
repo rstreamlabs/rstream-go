@@ -5,10 +5,16 @@ CLI releases are built as immutable candidates and promoted separately after app
 ## Stable promotion
 
 [Build release candidates](../workflows/cross-compile.yml) creates the artifacts
-for a stable tag. [Promote stable releases](../workflows/promote-release.yml)
-verifies the successful candidate run, tag, commit and retained checksums before
-requesting the `stable-release` approval. To rerun promotion, use the candidate
-run ID. For an npm-only recovery, select `npm_only` with that same candidate.
+from a `candidate-vX.Y.Z` tag. Release Please creates this tag on the draft
+commit and leaves `vX.Y.Z` absent. Pushing the latter would expose the Go
+module before the CLI has been qualified.
+
+[Promote stable releases](../workflows/promote-release.yml) requires
+`stable-release` approval. It checks the candidate run, draft, source tag,
+commit, artifact identities and archive checksum before creating `vX.Y.Z` on
+that same commit. The module tag does not trigger a second build.
+
+To rerun promotion, use the candidate run ID. For an npm-only recovery, select `npm_only` with that same candidate.
 The full promotion verifies the native package API downloads before publishing the npm wrapper. An npm-only recovery checks the public downloads selected by the installer against the retained native archives. An existing package version must match the retained archive.
 
 MCP publication reads the version-specific Registry endpoint before and after publishing. An existing version must match the release manifest's server name, version and package descriptors.
