@@ -289,6 +289,10 @@ func TestServeMCPRunsRequestsConcurrentlyWithinBounds(t *testing.T) {
 				return
 			}
 		}
+		if _, err := io.WriteString(inputWriter, `{"jsonrpc":"2.0","id":"health","method":"ping"}`+"\n"); err != nil {
+			writeDone <- err
+			return
+		}
 		writeDone <- inputWriter.Close()
 	}()
 	for range mcpMaxConcurrentRequests {
@@ -323,6 +327,9 @@ func TestServeMCPRunsRequestsConcurrentlyWithinBounds(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `"code":-32000`) {
 		t.Fatalf("overload response is missing: %q", output.String())
+	}
+	if !strings.Contains(output.String(), `"id":"health","result":{}`) {
+		t.Fatal("protocol ping must remain available when workers and queue are occupied")
 	}
 }
 

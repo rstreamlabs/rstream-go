@@ -50,6 +50,7 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
+      release_id: ${{ steps.release.outputs.release-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,7 +113,9 @@ jobs:
             echo "release tag does not match the candidate workflow commit" >&2
             exit 1
           fi
+          release_id=$(jq -er '.id' <<<"$release")
           {
+            echo "release-id=$release_id"
             echo "tag=${RELEASE_TAG}"
             echo "version=${version}"
             echo "sha=${RELEASE_SHA}"
@@ -568,6 +571,12 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           persist-credentials: false
+      - name: Checkout trusted promotion policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .promotion-policy
+          persist-credentials: false
       - name: Prepare local stdio MCP metadata
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -589,50 +598,7 @@ jobs:
           printf '%s  %s\n' "$MCP_PUBLISHER_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive" mcp-publisher
       - name: Publish and verify metadata
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          registry_url='https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.rstreamlabs%2Frstream'
-          response=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$registry_url")
-          matches=$(jq --arg version "$VERSION" \
-            '[.servers[] | select(.server.name == "io.github.rstreamlabs/rstream" and .server.version == $version)]' \
-            <<<"$response")
-          match_count=$(jq 'length' <<<"$matches")
-          if [[ "$match_count" != 0 ]]; then
-            if [[ "$match_count" != 1 ]] || ! jq --exit-status --arg version "$VERSION" '
-              .[0].server.packages as $packages |
-              ($packages | length) == 1 and
-              $packages[0].registryType == "oci" and
-              $packages[0].identifier == ("docker.io/rstream/rstream:" + $version) and
-              $packages[0].transport.type == "stdio" and
-              $packages[0].packageArguments == [
-                {value: "mcp", type: "positional"},
-                {value: "serve", type: "positional"}
-              ]
-            ' <<<"$matches" >/dev/null; then
-              echo "immutable MCP Registry conflict for ${VERSION}" >&2
-              exit 1
-            fi
-            echo "Official MCP Registry already exposes version ${VERSION}"
-            exit 0
-          fi
-          ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
-          for _ in {1..24}; do
-            response=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$registry_url")
-            if jq --exit-status --arg version "$VERSION" '
-              any(.servers[];
-                .server.version == $version and
-                .server.packages[0].identifier == ("docker.io/rstream/rstream:" + $version)
-              )
-            ' <<<"$response" >/dev/null; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "Official MCP Registry did not expose version ${VERSION}" >&2
-          exit 1
+        run: ./.promotion-policy/.github/scripts/publish-mcp-registry.sh
 
   finalize:
     name: publish GitHub release
@@ -651,24 +617,29 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - name: Publish draft release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           WINGET_GUIDE_URL: https://github.com/rstreamlabs/rstream-go/blob/main/docs/019-cli-releases.md#winget-community-submission
         run: |
           set -euo pipefail
-          gh release edit "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft=false \
-            --latest
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
+            jq -ej --arg guide "$WINGET_GUIDE_URL" -f .github/scripts/winget-release-notes.jq > "$RUNNER_TEMP/release-notes.md"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F body=@"$RUNNER_TEMP/release-notes.md" -F draft=false -f make_latest=true --silent
           if [[ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq '.draft')" != false ]]; then
             echo "GitHub release is still a draft: ${RELEASE_TAG}" >&2
             exit 1
           fi
           {
-            printf 'Published %s after all stable channels passed verification.\n' "$RELEASE_TAG"
+            printf 'Published %s after the automated promotion checks passed.\n' "$RELEASE_TAG"
             printf '\n### Follow-up: official WinGet Community Repository\n\n'
             printf "The fallback WinGet manifests for \`%s\` are published. " "$VERSION"
             printf 'Submit this stable version to the official Microsoft repository.\n\n'
