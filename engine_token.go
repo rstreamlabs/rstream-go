@@ -3,6 +3,7 @@
 package rstream
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rstreamlabs/rstream-go/controlplane"
 )
 
 // EngineTokenGrant selects the permitted actions and visible fields for one project.
@@ -87,8 +90,55 @@ func (a *ApplicationCredentials) SignToken(grant EngineTokenGrant, lifetime time
 	if a == nil || a.key == nil {
 		return "", errors.New("application credentials are required")
 	}
+	rights, resources, err := grant.claims(lifetime)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().Unix()
+	claims, err := json.Marshal(map[string]any{"type": "app", "clientId": a.id, "iat": now, "exp": now + int64(lifetime/time.Second), "permissions": rights, "resources": resources})
+	if err != nil {
+		return "", err
+	}
+	return signES512(a.key, claims)
+}
+
+// EngineTokenIssuer issues project grants using one backend identity.
+// Use config.NewEngineTokenIssuerFromEnv to select the identity from configuration.
+type EngineTokenIssuer struct {
+	Application  *ApplicationCredentials
+	ControlPlane *controlplane.Client
+}
+
+// CreateToken signs locally with an application key or delegates the same
+// grant to a managed client. A failed operation never switches identities.
+func (issuer EngineTokenIssuer) CreateToken(ctx context.Context, grant EngineTokenGrant, lifetime time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if (issuer.Application == nil) == (issuer.ControlPlane == nil) {
+		return "", errors.New("configure one application key or managed client")
+	}
+	if issuer.Application != nil {
+		return issuer.Application.SignToken(grant, lifetime)
+	}
+	rights, resources, err := grant.claims(lifetime)
+	if err != nil {
+		return "", err
+	}
+	seconds := int(lifetime / time.Second)
+	result, err := issuer.ControlPlane.CreateToken(ctx, controlplane.CreateTokenRequest{Permissions: &rights, Resources: &resources, ExpiresIn: &seconds})
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(result.Token) == "" {
+		return "", errors.New("token issuance returned an empty token")
+	}
+	return result.Token, nil
+}
+
+func (grant EngineTokenGrant) claims(lifetime time.Duration) ([]string, json.RawMessage, error) {
 	if !validTURNComponent(grant.ProjectID) || lifetime < time.Second || lifetime > time.Hour || lifetime%time.Second != 0 {
-		return "", errors.New("invalid project ID or token lifetime")
+		return nil, nil, errors.New("invalid project ID or token lifetime")
 	}
 	rights := make([]string, 0, 3)
 	if grant.ListClients || grant.ListTunnels {
@@ -101,15 +151,15 @@ func (a *ApplicationCredentials) SignToken(grant EngineTokenGrant, lifetime time
 		rights = append(rights, "tunnels.streams.create-delete")
 	}
 	if len(rights) == 0 {
-		return "", errors.New("select at least one Engine action")
+		return nil, nil, errors.New("select at least one Engine action")
 	}
 	clients, err := grantSelection(grant.ListClients, grant.ClientFields, clientGrantFields)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	list, err := grantSelection(grant.ListTunnels, grant.TunnelFields, tunnelGrantFields)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	tunnels := map[string]any{"list": list}
 	if grant.CreateTunnels {
@@ -120,12 +170,8 @@ func (a *ApplicationCredentials) SignToken(grant EngineTokenGrant, lifetime time
 	}
 	scopes := map[string]any{"clients": map[string]any{"list": clients}, "tunnels": tunnels}
 	resources := map[string]any{"tunnels": map[string]any{"projects": []string{grant.ProjectID}, "scopes": scopes}}
-	now := time.Now().Unix()
-	claims, err := json.Marshal(map[string]any{"type": "app", "clientId": a.id, "iat": now, "exp": now + int64(lifetime/time.Second), "permissions": rights, "resources": resources})
-	if err != nil {
-		return "", err
-	}
-	return signES512(a.key, claims)
+	raw, err := json.Marshal(resources)
+	return rights, raw, err
 }
 
 func signES512(key *ecdsa.PrivateKey, claims []byte) (string, error) {

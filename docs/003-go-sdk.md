@@ -201,10 +201,26 @@ tunnels and the SDK client.
 | Serve files or manage remote terminals | [Embed file sharing](../fileserver/README.md) and [WebTTY in Go](webtty/003-go-runtime.md). |
 | Restricted cryptographic distribution                                   | [FIPS profile](017-fips-140-3-profile.md).                                                                              |
 
-A trusted backend can sign a short-lived Engine token locally with
-`NewApplicationCredentials(clientID, privateKeyHex)` and
-`app.SignToken(rstream.EngineTokenGrant{ProjectID: projectID, ListTunnels: true}, time.Minute)`.
-Use the separate `controlplane.Client.CreateToken` method to delegate with a managed bearer.
+## Issue an Engine token
+
+A trusted service can grant read access to selected fields for one project.
+The recipient of this token can list tunnel IDs and names for one minute.
+
+```go
+issuer, err := config.NewEngineTokenIssuerFromEnv()
+if err != nil {
+    return "", err
+}
+return issuer.CreateToken(ctx, rstream.EngineTokenGrant{
+    ProjectID: projectID, ListTunnels: true, TunnelFields: []string{"id", "name"},
+}, time.Minute)
+```
+
+With `RSTREAM_CLIENT_ID` and `RSTREAM_CLIENT_SECRET`, the issuer signs locally.
+Otherwise it uses a managed context or a bearer configured with
+`RSTREAM_AUTHENTICATION_TOKEN` and `RSTREAM_API_URL`. Delegation requires
+`account.tokens.create`. To choose the authority explicitly, use
+`ApplicationCredentials.SignToken` or `controlplane.Client.CreateToken`.
 
 See the [Go API reference](https://pkg.go.dev/github.com/rstreamlabs/rstream-go)
 for exported types and methods. To diagnose an application connection, use the [Go diagnostic API](018-doctor-api.md). For CLI and Engine checks, see [Troubleshooting](https://rstream.io/docs/support/troubleshooting).
