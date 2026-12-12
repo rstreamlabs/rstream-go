@@ -279,7 +279,7 @@ func TestStableReleasePromotionIsApprovedAndOrdered(t *testing.T) {
 	}
 }
 
-func TestReleasePleaseCreatesDraftAndTag(t *testing.T) {
+func TestReleasePleaseDefersModuleTagUntilPromotion(t *testing.T) {
 	payload, err := os.ReadFile("release-please-config.json")
 	if err != nil {
 		t.Fatalf("read release-please config: %v", err)
@@ -294,7 +294,30 @@ func TestReleasePleaseCreatesDraftAndTag(t *testing.T) {
 		t.Fatalf("parse release-please config: %v", err)
 	}
 	root := config.Packages["."]
-	if !root.Draft || !root.ForceTagCreation {
-		t.Fatalf("release-please must create a tagged draft: %#v", root)
+	if !root.Draft || root.ForceTagCreation {
+		t.Fatalf("release-please must leave the Go module version untagged: %#v", root)
+	}
+	workflow := readReleaseWorkflow(t, ".github/workflows/cross-compile.yml")
+	push, ok := workflow.On["push"].(map[string]any)
+	if !ok || fmt.Sprint(push["tags"]) != "[candidate-v*]" {
+		t.Fatal("only candidate tags should start a signed build")
+	}
+	promotion := readReleaseWorkflow(t, ".github/workflows/promote-release.yml")
+	approved, verified, tagged := false, false, false
+	for _, step := range promotion.Jobs["prepare"].Steps {
+		switch {
+		case strings.Contains(step.Run, "verify-release-approval.sh"):
+			approved = true
+		case strings.Contains(step.Run, "shasum -a 256 --check"):
+			verified = true
+		case strings.Contains(step.Run, "promote-module-tag.sh"):
+			if !approved || !verified {
+				t.Fatal("module publication requires approval and a verified archive")
+			}
+			tagged = true
+		}
+	}
+	if !tagged {
+		t.Fatal("promotion must publish the approved module tag")
 	}
 }
