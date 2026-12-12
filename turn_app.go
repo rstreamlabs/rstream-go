@@ -8,9 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -30,22 +28,7 @@ func hasTURNAppCredentials(opts CreateTURNCredentialsOptions) bool {
 }
 
 func turnAppPrivateKey(opts CreateTURNCredentialsOptions) (*ecdsa.PrivateKey, error) {
-	if !validTURNComponent(opts.ClientID) || len(opts.ClientSecret) > 16384 {
-		return nil, errors.New("invalid TURN APP client ID or private key")
-	}
-	der, err := hex.DecodeString(opts.ClientSecret)
-	if err != nil {
-		return nil, errors.New("TURN APP private key must be hexadecimal PKCS8 DER")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(der)
-	if err != nil {
-		return nil, errors.New("invalid TURN APP PKCS8 private key")
-	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("TURN APP private key must be an EC key")
-	}
-	return key, nil
+	return applicationPrivateKey(opts.ClientID, opts.ClientSecret)
 }
 
 func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions, realm string) (string, error) {
@@ -204,14 +187,5 @@ func createTURNAppToken(opts CreateTURNCredentialsOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	message := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES512","typ":"JWT"}`)) + "." + base64.RawURLEncoding.EncodeToString(claims)
-	digest := sha512.Sum512([]byte(message))
-	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
-	if err != nil {
-		return "", err
-	}
-	signature := make([]byte, 132)
-	r.FillBytes(signature[:66])
-	s.FillBytes(signature[66:])
-	return message + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+	return signES512(key, claims)
 }
