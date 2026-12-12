@@ -16,10 +16,26 @@ to its HTTPS `/api` URL for the same project and keep certificate verification
 enabled. To test the configured identity, use [the Go inventory example](../examples/README.md#choose-another-example)
 or run `rstream tunnel list` with inventory permission.
 
+Use `client.GetTunnel(ctx, id)` to read the tunnel properties visible to the
+current identity. It uses the tunnel list permission and returns a 404
+`*rstream.APIError` when the filtered inventory is empty.
+
 The API uses HTTP/1.1 or HTTP/2 over TLS/TCP, or HTTP/3 through QUIC. In
 automatic transport mode, an unavailable QUIC handshake can fall back to TCP
 before sending the request. A credential refusal or an already-sent request
 does not trigger fallback. The WebSocket adapter uses TLS/TCP.
+
+## Follow the current inventory
+
+`ListClients` and `ListTunnels` return the visible rows for one request.
+`WatchInventory` calls a handler with the complete selected list on each change.
+The last known rows are marked `Stale` during a reconnect. A fresh snapshot
+replaces them, including when policy hides the IDs. Pass `Clients`, `Tunnels`
+or both in `WatchInventoryOptions`. With neither filter set, both are included.
+
+The call runs until its context is canceled, the client closes or the handler
+returns an error. For individual events, use `WatchSSE` or `WatchWS` and
+`Event.InventoryChange()`. See the [online tunnel example](../examples/api-watch-tunnels).
 
 ## Request TURN credentials in Go
 
@@ -61,6 +77,10 @@ not inherit a saved login’s Control plane URL. Set `APIURL` or
 
 Automatic API issuance has a ten-second total budget by default, with up to
 five seconds for the Control plane. If the public keyring is temporarily unavailable, automatic APP mode can obtain issued credentials. An explicit relay public key keeps local APP derivation offline.
+
+Automatic mode can use an expiring PAT locally when the token indicates
+`turn.relay.allocate`. For older tokens without that information, it asks
+an issuer. The relay checks the current permissions in both cases.
 
 Use a whole-second duration between one second and one hour for the request (default ten
 minutes). Go returns the effective `TTL` in seconds with the relay URLs, username
