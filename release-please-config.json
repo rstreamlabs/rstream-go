@@ -4,7 +4,7 @@
   "packages": {
     ".": {
       "draft": true,
-      "force-tag-creation": true,
+      "force-tag-creation": false,
       "release-type": "simple",
       "include-v-in-tag": true
     }
