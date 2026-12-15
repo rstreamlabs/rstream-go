@@ -10,28 +10,33 @@ import { setTimeout as delay } from "node:timers/promises";
 const [filesURL, dashboardURL, untrustedURL] = process.argv.slice(2);
 assert.ok(filesURL && dashboardURL && untrustedURL, "expected files, dashboard and untrusted URLs");
 const chrome = process.env.RSTREAM_CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const timeout = Number(process.env.RSTREAM_CORS_TEST_TIMEOUT_MS ?? 30000);
+assert.ok(Number.isInteger(timeout) && timeout > 0 && timeout <= 30000, "invalid CORS browser timeout");
+const signal = AbortSignal.timeout(timeout);
 const profile = await mkdtemp(join(tmpdir(), "rstream-cors-browser-"));
 const certificateArgs = process.env.RSTREAM_CORS_TEST_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.RSTREAM_CORS_TEST_SPKI}`] : [];
-const child = spawn(chrome, [...certificateArgs, "--headless=new", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
+// Keep the temporary macOS profile independent of the login keychain.
+const profileArgs = process.platform === "darwin" ? ["--use-mock-keychain"] : [];
+const child = spawn(chrome, [...profileArgs, ...certificateArgs, "--headless=new", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
 const exit = new Promise((resolve, reject) => {
   child.once("exit", resolve);
   child.once("error", reject);
 });
 exit.catch(() => {});
-const deadline = Date.now() + 30000;
 async function untilReady(operation) {
-  while (Date.now() < deadline) {
+  while (!signal.aborted) {
     try {
       const value = await operation();
       if (value) return value;
     } catch (error) {
-      if (child.exitCode !== null) throw error;
+      if (signal.aborted || child.exitCode !== null || child.signalCode !== null) throw error;
     }
     await delay(50);
   }
   throw new Error("browser readiness deadline exceeded");
 }
 function connect(url) {
+  signal.throwIfAborted();
   const socket = new WebSocket(url);
   const pending = new Map();
   let sequence = 0;
@@ -44,12 +49,25 @@ function connect(url) {
     else operation.resolve(message.result);
   });
   return new Promise((resolve, reject) => {
-    socket.addEventListener("error", reject, { once: true });
+    const fail = (reason) => {
+      reject(new Error("browser connection " + reason));
+      for (const operation of pending.values()) {
+        operation.reject(new Error(operation.method + " " + reason));
+      }
+      pending.clear();
+    };
+    signal.addEventListener("abort", () => {
+      fail("deadline exceeded");
+      socket.close();
+    }, { once: true });
+    socket.addEventListener("error", () => fail("failed"), { once: true });
+    socket.addEventListener("close", () => fail("closed"), { once: true });
     socket.addEventListener("open", () => resolve({
       close: () => socket.close(),
       send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+        if (socket.readyState !== WebSocket.OPEN) throw new Error("browser connection closed");
         const id = ++sequence;
-        pending.set(id, { resolve, reject });
+        pending.set(id, { method, resolve, reject });
         socket.send(JSON.stringify({ id, method, params, sessionId }));
       }),
     }), { once: true });
@@ -58,7 +76,7 @@ function connect(url) {
 let cdp;
 try {
   const port = await untilReady(async () => (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]);
-  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal })).json();
   cdp = await connect(version.webSocketDebuggerUrl);
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
@@ -127,13 +145,13 @@ try {
   assert.equal(blocked, true);
   console.log("Browser CORS: discovery, WebDAV listing, upload, download, range, errors and rejected origin passed");
 } finally {
-  if (cdp) await Promise.race([cdp.send("Browser.close").catch(() => {}), delay(2000)]);
+  if (cdp) await Promise.race([cdp.send("Browser.close").catch(() => {}), delay(2000, undefined, { ref: false })]);
   cdp?.close();
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  await Promise.race([exit.catch(() => {}), delay(2000)]);
+  await Promise.race([exit.catch(() => {}), delay(2000, undefined, { ref: false })]);
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
-    await Promise.race([exit.catch(() => {}), delay(2000)]);
+    await Promise.race([exit.catch(() => {}), delay(2000, undefined, { ref: false })]);
   }
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

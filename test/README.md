@@ -1,6 +1,27 @@
 # End-to-end tests
 
-This directory contains end-to-end tests for the rstream Go SDK. Each subdirectory pairs a server binary and a client binary. The test runner exercises every supported protocol and transport combination against a live rstream engine instance.
+The [browser test](#check-file-access-in-a-local-browser) uses local HTTP servers.
+The [transport suites](#running) pair server and client binaries against a live
+rstream Engine.
+
+## Check file access in a local browser
+
+Install Node.js 24 and Chrome or Chromium. Run these commands from the repository
+root. On macOS, the test defaults to Google Chrome in `/Applications`. On Linux
+or with a custom installation, set `RSTREAM_CHROME_BIN` to the browser
+executable first, for example `export RSTREAM_CHROME_BIN=/usr/bin/chromium`.
+
+```bash
+make ice-patch
+export GOFLAGS="-modfile=$PWD/out/ice-patch/go.mod"
+go test -tags browser -count=1 -run '^TestCORSBrowser$' ./fileserver
+```
+
+The test deliberately stalls one navigation and checks that the temporary
+profile is removed. It then verifies WebDAV reads and writes from an allowed
+origin and confirms that a request from another origin leaves the file intact.
+A deadline error in the normal run identifies the browser operation to check.
+On macOS, the temporary profile uses a mock keychain.
 
 ## Coverage
 
