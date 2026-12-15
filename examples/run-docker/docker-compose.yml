@@ -1,8 +1,6 @@
 services:
   whoami:
-    image: rstream/whoami:latest
-    networks:
-      - rstream
+    build: ../../cmd/whoami
     labels:
       rstream.tunnel.web.forward: "8080"
       rstream.tunnel.web.publish: "true"
@@ -17,12 +15,7 @@ services:
       - run
       - --docker
       - --watch
-    networks:
-      - rstream
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     env_file:
       - .env
-networks:
-  rstream:
-    name: rstream
