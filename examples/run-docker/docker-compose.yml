@@ -1,6 +1,6 @@
 services:
   whoami:
-    build: ../../cmd/whoami
+    image: rstream/whoami:1.0.0
     labels:
       rstream.tunnel.web.forward: "8080"
       rstream.tunnel.web.publish: "true"

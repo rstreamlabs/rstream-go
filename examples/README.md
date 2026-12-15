@@ -96,7 +96,7 @@ Build a selected program with `make <directory-name>`, then use its `-h` output 
 | MASQUE | [Server](masque-server) and [client](masque-client) | CONNECT-UDP and CONNECT-IP in a private test tunnel. |
 | Engine API | [List tunnels and clients](api-list-tunnels), [watch online tunnels](api-watch-tunnels) | List both categories with `-kind both` or follow the complete tunnel list across reconnections. |
 | TURN credentials | [Credential helper](turn-credentials) | Request short-lived relay credentials from the active context. Keep the JSON response private. |
-| CLI orchestration | [YAML](run-yaml) and [Docker labels](run-docker) | Declarative forwarding with the CLI rather than an embedded SDK. |
+| CLI orchestration | [YAML](run-yaml) and [Docker labels](run-docker) | Forward the [whoami demo server](../cmd/whoami) with the CLI. |
 
 The [external mTLS signer guide](../docs/016-external-mtls-signer.md) explains the [signing helper example](mtls-exec-helper).
 
