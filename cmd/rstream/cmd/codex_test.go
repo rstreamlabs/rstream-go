@@ -530,6 +530,9 @@ func mustWriteFile(t *testing.T, path string, content string, mode os.FileMode) 
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatalf("WriteFile returned error: %v", err)
 	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("Chmod returned error: %v", err)
+	}
 }
 
 func mustReadFile(t *testing.T, path string) string {
