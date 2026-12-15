@@ -1,16 +1,16 @@
 # Forward a Docker service from labels
 
-Publish a disposable HTTP service with the rstream CLI. Compose builds
-[`whoami`](../../cmd/whoami) from this checkout. The CLI discovers labeled
+Publish a disposable HTTP service with the rstream CLI. Compose starts
+[whoami](../../cmd/whoami) from Docker Hub. The CLI discovers labeled
 containers and updates their tunnels as Docker reports changes.
 
 | Prerequisite | Purpose |
 | --- | --- |
 | Docker with Compose | Runs both services and provides the Docker socket used for discovery. |
 | Engine endpoint and project token | Authorize the agent to publish HTTP tunnels. Use a token scoped to this example's project. |
-| Registry access | The [build](../../cmd/whoami/Dockerfile) pulls the Go builder and [Compose](docker-compose.yml) pulls `rstream/rstream:latest` from Docker Hub. |
+| Registry access | [Compose](docker-compose.yml) pulls `rstream/whoami:1.0.0` and `rstream/rstream:latest`. |
 
-From `examples/run-docker` in a full checkout, copy [`.env.example`](.env.example)
+In the directory containing `docker-compose.yml`, copy [`.env.example`](.env.example)
 to `.env` and set these values. Keep the file private.
 
 | Variable | Value |
@@ -21,11 +21,12 @@ to `.env` and set these values. Keep the file private.
 The discovery container can access the Docker socket and read labels on
 other running containers. Use an isolated Docker host for this example.
 Anyone with the public URL can query the sample service by default.
+The response includes the request path and query string. Use test data.
 To require HTTP access tokens, add the label
 `rstream.tunnel.web.http.auth.token: "true"` before starting it.
 
 ```sh
-docker compose up --build
+docker compose up
 ```
 
 Open the forwarding URL from the rstream service logs and check that `whoami`
