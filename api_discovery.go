@@ -57,14 +57,7 @@ func (c *Client) resolveEngineAPIURL(ctx context.Context, engine *string) (strin
 			return "", err
 		}
 	}
-	engineURL := strings.TrimSuffix(strings.TrimSpace(*engine), "/")
-	if !strings.Contains(engineURL, "://") {
-		engineURL = "https://" + engineURL
-	}
-	if !strings.HasSuffix(engineURL, "/api") {
-		engineURL += "/api"
-	}
-	source, err := parseEngineAPIURL(engineURL)
+	source, err := ordinaryEngineAPIURL(*engine)
 	if err != nil {
 		return "", err
 	}
@@ -121,6 +114,26 @@ func (c *Client) resolveEngineAPIURL(ctx context.Context, engine *string) (strin
 		c.apiDiscovery.mu.Unlock()
 		return value, err
 	}
+}
+
+// EngineOpenAPIURL returns the public descriptor URL on the ordinary Engine authority.
+func EngineOpenAPIURL(engine string) (string, error) {
+	base, err := ordinaryEngineAPIURL(engine)
+	if err != nil {
+		return "", err
+	}
+	return base.JoinPath("openapi.json").String(), nil
+}
+
+func ordinaryEngineAPIURL(engine string) (*url.URL, error) {
+	engineURL := strings.TrimSuffix(strings.TrimSpace(engine), "/")
+	if !strings.Contains(engineURL, "://") {
+		engineURL = "https://" + engineURL
+	}
+	if !strings.HasSuffix(engineURL, "/api") {
+		engineURL += "/api"
+	}
+	return parseEngineAPIURL(engineURL)
 }
 
 func parseEngineAPIURL(value string) (*url.URL, error) {

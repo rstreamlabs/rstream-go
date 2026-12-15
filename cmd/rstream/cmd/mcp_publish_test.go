@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +91,116 @@ func TestMCPHTTPHandlerRejectsInvalidJSON(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"code":-32700`) {
 		t.Fatalf("expected JSON-RPC parse error: %s", rec.Body.String())
+	}
+}
+
+func TestMCPHTTPConcurrentCallsKeepTheirResponses(t *testing.T) {
+	clearRstreamTestEnv(t)
+	t.Setenv("RSTREAM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "test-token")
+	started := make(chan struct{})
+	release, unblock := context.WithCancel(t.Context())
+	defer unblock()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/api/projects/tunnels/project/domains/")
+		if id == "first" {
+			close(started)
+			select {
+			case <-release.Done():
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+	}))
+	defer upstream.Close()
+	t.Setenv("RSTREAM_API_URL", upstream.URL)
+	handler := newMCPHTTPHandler(nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	call := func(id string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"tools/call","params":{"name":"rstream_project_domain_get","arguments":{"project_id":"project","domain_id":%q}}}`, id, id)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, mcpHTTPPath, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	check := func(rec *httptest.ResponseRecorder, id string) {
+		t.Helper()
+		var reply struct {
+			ID     string `json:"id"`
+			Result struct {
+				StructuredContent struct{ ID string } `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || reply.ID != id || reply.Result.StructuredContent.ID != id {
+			t.Fatalf("call %s: HTTP %d, response %s", id, rec.Code, rec.Body.String())
+		}
+	}
+	var first *httptest.ResponseRecorder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		first = call("first")
+	}()
+	defer func() {
+		unblock()
+		<-done
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first tool call did not reach the control plane")
+	}
+	check(call("second"), "second")
+	if ctx.Err() != nil {
+		t.Fatal("second tool call waited for the blocked request")
+	}
+	unblock()
+	<-done
+	check(first, "first")
+}
+
+func TestMCPHTTPProtocolVersionAndPing(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		versions []string
+		status   int
+	}{
+		{"negotiated", []string{mcpProtocolVersion}, http.StatusOK},
+		{"legacy without header", nil, http.StatusOK},
+		{"unsupported", []string{"2026-07-28"}, http.StatusBadRequest},
+		{"ambiguous", []string{mcpProtocolVersion, "2026-07-28"}, http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, mcpHTTPPath, strings.NewReader(`{"jsonrpc":"2.0","id":"probe","method":"ping"}`))
+			for _, version := range tt.versions {
+				req.Header.Add("MCP-Protocol-Version", version)
+			}
+			rec := httptest.NewRecorder()
+			newMCPHTTPHandler(nil).ServeHTTP(rec, req)
+			var reply struct {
+				ID     string          `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *mcpError       `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tt.status || reply.ID != "probe" {
+				t.Fatalf("status %d, response %s", rec.Code, rec.Body.String())
+			}
+			if tt.status == http.StatusOK && (string(reply.Result) != "{}" || reply.Error != nil) {
+				t.Fatalf("unexpected ping response: %s", rec.Body.String())
+			}
+			if tt.status == http.StatusBadRequest && (reply.Error == nil || reply.Error.Code != -32600) {
+				t.Fatalf("expected a protocol-version rejection: %s", rec.Body.String())
+			}
+		})
 	}
 }
 

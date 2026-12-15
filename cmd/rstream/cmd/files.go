@@ -123,7 +123,7 @@ func runFiles(cmd *cobra.Command, args []string) error {
 	}
 	defer service.Close()
 	s.LocalHTTP = &localHTTPService{Server: service, Root: root, Password: password != ""}
-	if err := runForwardWithUI(cmd.Context(), s.UI, s.run); err != nil && !errors.Is(err, context.Canceled) {
+	if err := runForwardWithUI(cmd.Context(), s.UI, s.run); err != nil && err != context.Canceled {
 		return err
 	}
 	return nil

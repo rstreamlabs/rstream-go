@@ -289,6 +289,10 @@ func TestServeMCPRunsRequestsConcurrentlyWithinBounds(t *testing.T) {
 				return
 			}
 		}
+		if _, err := io.WriteString(inputWriter, `{"jsonrpc":"2.0","id":"health","method":"ping"}`+"\n"); err != nil {
+			writeDone <- err
+			return
+		}
 		writeDone <- inputWriter.Close()
 	}()
 	for range mcpMaxConcurrentRequests {
@@ -323,6 +327,9 @@ func TestServeMCPRunsRequestsConcurrentlyWithinBounds(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `"code":-32000`) {
 		t.Fatalf("overload response is missing: %q", output.String())
+	}
+	if !strings.Contains(output.String(), `"id":"health","result":{}`) {
+		t.Fatal("protocol ping must remain available when workers and queue are occupied")
 	}
 }
 
@@ -1233,6 +1240,10 @@ func TestMCPInitializeProtocolVersion(t *testing.T) {
 	}
 	if !strings.Contains(string(payload), `"title":"rstream"`) || !strings.Contains(string(payload), "rstream_runtime_prepare") || !strings.Contains(string(payload), "call rstream_auth_poll with wait=true") || !strings.Contains(string(payload), "do not infer or recommend") {
 		t.Fatalf("initialize missing display title or instructions: %s", string(payload))
+	}
+	if !strings.Contains(string(payload), "Lightweight WebTTY can use a private bytestream on CE.") ||
+		!strings.Contains(string(payload), "Registered servers, hosted recordings and workspace-managed WebTTY require a managed runtime.") {
+		t.Fatalf("initialize missing CE WebTTY boundaries: %s", string(payload))
 	}
 }
 

@@ -7,6 +7,7 @@ package rstream
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,39 @@ import (
 	"time"
 	"uuid"
 )
+
+func TestRealEngineGetTunnelByID(t *testing.T) {
+	engine := requiredRealEngineEnvironment(t, "RSTREAM_GO_E2E_ENGINE")
+	token := requiredRealEngineEnvironment(t, "RSTREAM_GO_E2E_TOKEN")
+	client := newRealEngineControlClient(t, engine, token, false)
+	t.Cleanup(func() { assertRealEngineClose(t, "client", client.Close()) })
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	control, err := client.Connect(ctx, &Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { assertRealEngineClose(t, "control", control.Close()) })
+	name := "go-inventory-" + uuid.New().String()
+	tunnel, err := control.CreateTunnel(ctx, TunnelProperties{Name: &name, Type: TunnelTypePtr(TunnelTypeBytestream), Publish: BoolPtr(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { assertRealEngineClose(t, "tunnel", tunnel.Close()) })
+	properties, err := tunnel.Properties()
+	if err != nil || properties.ID == nil {
+		t.Fatalf("created tunnel ID unavailable: %v", err)
+	}
+	found, err := client.GetTunnel(ctx, *properties.ID)
+	if err != nil || found == nil || found.Name == nil || *found.Name != name || found.ID == nil || *found.ID != *properties.ID {
+		t.Fatalf("GetTunnel() = %#v, %v", found, err)
+	}
+	_, err = client.GetTunnel(ctx, uuid.New().String())
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 404 {
+		t.Fatalf("GetTunnel(missing) = %v", err)
+	}
+}
 
 func TestRealEnginePrivateBytestreamLivenessAndConcurrency(t *testing.T) {
 	engine := requiredRealEngineEnvironment(t, "RSTREAM_GO_E2E_ENGINE")
@@ -276,9 +310,20 @@ func newRealEngineClientForGoroutineWithServerName(engine, token string, zeroRTT
 
 func newRealEngineClientForGoroutineWithOptions(engine, token string, zeroRTT bool, serverName string, transport Dialer) (*Client, error) {
 	var tlsConfig *tls.Config
-	if serverName != "" || os.Getenv("RSTREAM_GO_E2E_TLS_INSECURE") == "1" {
+	caFile := os.Getenv("RSTREAM_GO_E2E_TLS_CA_FILE")
+	if serverName != "" || caFile != "" || os.Getenv("RSTREAM_GO_E2E_TLS_INSECURE") == "1" {
 		// #nosec G402 -- explicit opt-in for locally generated integration certificates.
 		tlsConfig = &tls.Config{ServerName: serverName, InsecureSkipVerify: os.Getenv("RSTREAM_GO_E2E_TLS_INSECURE") == "1"}
+	}
+	if caFile != "" {
+		ca, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		tlsConfig.RootCAs = x509.NewCertPool()
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(ca) {
+			return nil, errors.New("invalid real-Engine integration CA")
+		}
 	}
 	return NewClient(ClientOptions{Engine: engine, Token: token, Transport: transport, TLSClientConfig: tlsConfig, ZeroRTT: &zeroRTT})
 }

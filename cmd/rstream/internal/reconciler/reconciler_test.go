@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
@@ -259,4 +260,112 @@ func TestReconcilerConcurrentStopIsSafe(t *testing.T) {
 	if starts != 1 || stops != 1 {
 		t.Fatalf("active tunnel lifecycle = starts %d stops %d, want 1/1", starts, stops)
 	}
+}
+
+type startFunc func(context.Context, runmodel.DesiredTunnel) (runmodel.Handle, error)
+
+func (start startFunc) Start(ctx context.Context, desired runmodel.DesiredTunnel) (runmodel.Handle, error) {
+	return start(ctx, desired)
+}
+
+type stopFunc func() error
+
+func (stop stopFunc) Stop() error { return stop() }
+
+func TestStopWaitsForActiveHandle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopping, release := make(chan struct{}), make(chan struct{})
+		r := New(t.Context(), startFunc(func(context.Context, runmodel.DesiredTunnel) (runmodel.Handle, error) {
+			return stopFunc(func() error {
+				close(stopping)
+				<-release
+				return nil
+			}), nil
+		}), nil)
+		if err := r.Reconcile([]runmodel.DesiredTunnel{{Name: "web"}}); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { r.Stop(); close(done) }()
+		<-stopping
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("Stop returned while the handle was still stopping")
+		default:
+		}
+		close(release)
+		<-done
+	})
+}
+
+func TestStopCancelsInFlightStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		r := New(t.Context(), startFunc(func(ctx context.Context, _ runmodel.DesiredTunnel) (runmodel.Handle, error) {
+			close(entered)
+			select {
+			case <-ctx.Done():
+				return nil, context.Cause(ctx)
+			case <-release:
+				return nil, errors.New("test released stuck start")
+			}
+		}), nil)
+		result := make(chan error, 1)
+		go func() { result <- r.Reconcile([]runmodel.DesiredTunnel{{Name: "web"}}) }()
+		<-entered
+		done := make(chan struct{})
+		go func() { r.Stop(); close(done) }()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Error("Stop did not cancel the active Start")
+		}
+		close(release)
+		<-done
+		if err := <-result; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Reconcile returned %v, want closed", err)
+		}
+		if t.Context().Err() != nil {
+			t.Fatal("Stop canceled its parent")
+		}
+	})
+}
+
+func TestCanceledUpdateDoesNotStartReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		closing, release := make(chan struct{}), make(chan struct{})
+		var starts int
+		r := New(ctx, startFunc(func(context.Context, runmodel.DesiredTunnel) (runmodel.Handle, error) {
+			starts++
+			if starts == 1 {
+				return stopFunc(func() error {
+					close(closing)
+					<-release
+					return nil
+				}), nil
+			}
+			return stopFunc(func() error { return nil }), nil
+		}), nil)
+		initial := runmodel.DesiredTunnel{Name: "web", Forward: runmodel.ForwardTarget{Port: "8080"}}
+		if err := r.Reconcile([]runmodel.DesiredTunnel{initial}); err != nil {
+			t.Fatal(err)
+		}
+		initial.Forward.Port = "9090"
+		done := make(chan error, 1)
+		go func() { done <- r.Reconcile([]runmodel.DesiredTunnel{initial}) }()
+		<-closing
+		cancel()
+		close(release)
+		r.Stop()
+		if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("update error %v", err)
+		}
+		if starts != 1 {
+			t.Fatalf("started %d tunnels after cancellation during replacement", starts)
+		}
+	})
 }

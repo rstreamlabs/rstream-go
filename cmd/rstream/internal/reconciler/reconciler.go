@@ -18,6 +18,7 @@ type Starter interface {
 
 type Reconciler struct {
 	ctx      context.Context
+	cancel   context.CancelCauseFunc
 	logger   *slog.Logger
 	starter  Starter
 	requests chan reconcileRequest
@@ -31,7 +32,6 @@ type activeTunnel struct {
 
 type reconcileRequest struct {
 	desired []runmodel.DesiredTunnel
-	stop    bool
 	done    chan error
 }
 
@@ -39,7 +39,9 @@ func New(ctx context.Context, starter Starter, logger *slog.Logger) *Reconciler 
 	if logger == nil {
 		logger = slog.Default()
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
 	r := &Reconciler{
+		cancel:   cancel,
 		ctx:      ctx,
 		logger:   logger,
 		starter:  starter,
@@ -122,6 +124,9 @@ func (r *Reconciler) reconcile(active map[string]*activeTunnel, desired []runmod
 			delete(active, name)
 			updated++
 		}
+		if err := context.Cause(r.ctx); err != nil {
+			return errors.Join(reconcileErr, err)
+		}
 		handle, err := r.starter.Start(r.ctx, d)
 		if err != nil {
 			r.logger.Warn("Failed to start tunnel", "tunnel", name, "error", err)
@@ -145,15 +150,8 @@ func (r *Reconciler) Stop() {
 	if r == nil {
 		return
 	}
-	done := make(chan error, 1)
-	select {
-	case r.requests <- reconcileRequest{stop: true, done: done}:
-		select {
-		case <-done:
-		case <-r.stopped:
-		}
-	case <-r.stopped:
-	}
+	r.cancel(net.ErrClosed)
+	<-r.stopped
 }
 
 func (r *Reconciler) stop(active map[string]*activeTunnel) {
@@ -172,15 +170,11 @@ func (r *Reconciler) run() {
 		r.stop(active)
 		close(r.stopped)
 	}()
-	for {
+	for r.ctx.Err() == nil {
 		select {
 		case <-r.ctx.Done():
 			return
 		case request := <-r.requests:
-			if request.stop {
-				request.done <- nil
-				return
-			}
 			request.done <- r.reconcile(active, request.desired)
 		}
 	}

@@ -8,9 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -30,22 +28,7 @@ func hasTURNAppCredentials(opts CreateTURNCredentialsOptions) bool {
 }
 
 func turnAppPrivateKey(opts CreateTURNCredentialsOptions) (*ecdsa.PrivateKey, error) {
-	if !validTURNComponent(opts.ClientID) || len(opts.ClientSecret) > 16384 {
-		return nil, errors.New("invalid TURN APP client ID or private key")
-	}
-	der, err := hex.DecodeString(opts.ClientSecret)
-	if err != nil {
-		return nil, errors.New("TURN APP private key must be hexadecimal PKCS8 DER")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(der)
-	if err != nil {
-		return nil, errors.New("invalid TURN APP PKCS8 private key")
-	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("TURN APP private key must be an EC key")
-	}
-	return key, nil
+	return applicationPrivateKey(opts.ClientID, opts.ClientSecret)
 }
 
 func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions, realm string) (string, error) {
@@ -81,6 +64,9 @@ func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions
 		return "", err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusServiceUnavailable || response.StatusCode == http.StatusGatewayTimeout {
+		return "", fmt.Errorf("%w (HTTP %d)", errTURNKeyringUnavailable, response.StatusCode)
+	}
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("TURN keyring returned HTTP %d", response.StatusCode)
 	}
@@ -93,6 +79,30 @@ func loadTURNAppPublicKey(ctx context.Context, opts CreateTURNCredentialsOptions
 	}
 	return strings.TrimSpace(string(body)), nil
 }
+
+// tryLocalAPPTURN leaves time for issuance when automatic key discovery is unavailable.
+func tryLocalAPPTURN(ctx context.Context, opts CreateTURNCredentialsOptions) (*TURNCredentials, error, bool) {
+	if opts.Mode != nil && *opts.Mode == TURNCredentialModeLocal {
+		if strings.TrimSpace(opts.TURNServerPublicKeyHex) == "" {
+			return nil, errors.New("local TURN derivation requires the relay public key"), true
+		}
+	} else if opts.Mode != nil && *opts.Mode != TURNCredentialModeAPP || opts.Mode == nil && !turnLocalTargetAvailable(opts) {
+		return nil, nil, false
+	}
+	if opts.Mode != nil || opts.TURNServerPublicKeyHex != "" {
+		result, err := createAPPTURNCredentials(ctx, opts)
+		return result, err, true
+	}
+	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	result, err := createAPPTURNCredentials(attempt, opts)
+	if err != nil && ctx.Err() == nil && (errors.Is(err, errTURNKeyringUnavailable) || turnEngineFallbackAllowed(ctx, err)) {
+		return nil, nil, false
+	}
+	return result, err, true
+}
+
+var errTURNKeyringUnavailable = errors.New("TURN keyring unavailable")
 
 func createAPPTURNCredentials(ctx context.Context, opts CreateTURNCredentialsOptions) (*TURNCredentials, error) {
 	if !validTURNComponent(opts.ProjectEndpoint) || opts.TURNPort < 0 || opts.TURNPort > 65535 || opts.TURNSPort < 0 || opts.TURNSPort > 65535 {
@@ -177,14 +187,5 @@ func createTURNAppToken(opts CreateTURNCredentialsOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	message := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES512","typ":"JWT"}`)) + "." + base64.RawURLEncoding.EncodeToString(claims)
-	digest := sha512.Sum512([]byte(message))
-	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
-	if err != nil {
-		return "", err
-	}
-	signature := make([]byte, 132)
-	r.FillBytes(signature[:66])
-	s.FillBytes(signature[66:])
-	return message + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+	return signES512(key, claims)
 }

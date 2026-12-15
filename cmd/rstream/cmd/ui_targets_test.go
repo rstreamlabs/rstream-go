@@ -420,16 +420,7 @@ func TestUIRuntimeSwitchPresentationHidesAndRestoresPreviousInventory(t *testing
 }
 
 func TestUITargetPickerFilteringAndStatus(t *testing.T) {
-	picker := &uiTargetPicker{
-		filter:      tview.NewInputField(),
-		tabs:        tview.NewTextView(),
-		table:       tview.NewTable().SetFixed(1, 0).SetSelectable(true, false),
-		details:     tview.NewTextView(),
-		status:      tview.NewTextView(),
-		actions:     tview.NewTextView(),
-		mode:        uiTargetContext,
-		selectedIDs: make(map[uiTargetKind]string),
-	}
+	picker := newUITargetPicker()
 	picker.targets = []uiTarget{
 		{Kind: uiTargetContext, Current: true, Default: true, Context: config.Context{Name: "device", Engine: "device.example:443"}},
 		{Kind: uiTargetProject, Project: controlplane.Project{ID: "project-1", Name: "Production", Endpoint: "prod"}, WorkspaceName: "Operations"},
@@ -471,8 +462,9 @@ func TestUITargetPickerFilteringAndStatus(t *testing.T) {
 	}
 	picker.loading = false
 	picker.projectError = fmt.Errorf("Control Plane unavailable")
-	if status := formatUITargetPickerStatus(picker); !strings.Contains(status, "Control Plane unavailable") {
-		t.Fatalf("status = %q, want Control Plane error", status)
+	app.renderTargetPicker(picker)
+	if message := picker.notice.GetText(true); !strings.Contains(message, "Control Plane unavailable") || picker.status.GetText(true) != " " {
+		t.Fatalf("want Control plane error in the Projects pane, got %q", message)
 	}
 	if actions := formatUITargetPickerActions(); !strings.Contains(actions, "Use") || !strings.Contains(actions, "Make default") || strings.Contains(actions, "this UI only") {
 		t.Fatalf("actions = %q, want compact actions", actions)
@@ -524,4 +516,18 @@ func writeUIRuntimeTarget(t *testing.T, serverURL string) (string, uiTarget) {
 		t.Fatalf("WriteAtomic() error = %v", err)
 	}
 	return path, uiTarget{Kind: uiTargetContext, Context: contextValue}
+}
+
+func TestUIProjectDiscoveryBeforeSelectingContext(t *testing.T) {
+	cfg := config.Config{Environments: []config.Environment{{APIURL: "https://login.example", Auth: testUIInlineAuth("saved-login")}}}
+	runtime := &resolvedRuntime{Resolved: config.Resolved{APIURL: "https://login.example"}}
+	resolver := newUIRuntimeResolver("", uiRuntimeOptions{})
+	api, token, err := resolver.controlPlaneCredentials(cfg, runtime)
+	if err != nil || api != runtime.Resolved.APIURL || token != "saved-login" {
+		t.Fatalf("no-context discovery got API %q err %v", api, err)
+	}
+	resolver.options.environment.Token = "device"
+	if _, _, err := resolver.controlPlaneCredentials(cfg, runtime); err == nil {
+		t.Fatal("unscoped device token selected a Control plane")
+	}
 }

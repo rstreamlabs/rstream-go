@@ -1,0 +1,16 @@
+engine:
+  host: engine.test
+http:
+  enabled: true
+  listen_addr: ":80"
+tls:
+  enabled: true
+  listen_addr: ":443"
+certs:
+  static:
+    enabled: true
+    cert_file: /fixture/cert.pem
+    key_file: /fixture/key.pem
+auth:
+  jwt:
+    enabled: true

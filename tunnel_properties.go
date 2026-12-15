@@ -73,9 +73,14 @@ type TunnelProperties struct {
 
 type TunnelInventory struct {
 	TunnelProperties
+	UserID      string `json:"user_id,omitempty"`
+	ClusterID   string `json:"cluster_id,omitempty"`
+	Plan        string `json:"plan,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Region      string `json:"region,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	ProjectID   string `json:"project_id,omitempty"`
-	Status      string `json:"status"`
+	Status      string `json:"status,omitempty"`
 	ClientID    string `json:"client_id,omitempty"`
 }
 

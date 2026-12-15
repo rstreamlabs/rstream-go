@@ -250,7 +250,9 @@ func TestForwardRetryableError(t *testing.T) {
 		{name: "capacity exhausted", err: &rstream.EngineError{Code: rstream.EngineErrorCodeCapacityExhausted}, want: true},
 		{name: "feature unavailable", err: statusReportedError{err: &rstream.EngineError{Code: rstream.EngineErrorCodeFeatureNotAvailable}}},
 		{name: "invalid request", err: &rstream.EngineError{Code: rstream.EngineErrorCodeInvalidRequest}},
-		{name: "context canceled", err: context.Canceled},
+		{name: "attempt canceled", err: context.Canceled, want: true},
+		{name: "attempt deadline", err: context.DeadlineExceeded, want: true},
+		{name: "joined rejection", err: errors.Join(context.DeadlineExceeded, &rstream.EngineError{Code: rstream.EngineErrorCodeUnauthorized})},
 		{name: "nil"},
 	}
 	for _, tt := range tests {

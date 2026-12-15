@@ -9,7 +9,7 @@ This directory contains end-to-end tests for the rstream Go SDK. Each subdirecto
 | `websocket` | 9 | All upstream × downstream HTTP version combinations (H1, H2C, H3), including public authority and browser Origin preservation |
 | `webtransport` | 2 | Private SDK-dialer and published HTTP/3 reverse-proxy runs covering bidirectional streams, unidirectional streams, datagrams, multi-stream, close codes, and same-origin validation |
 | `http` | 3 | HTTP tunnels over H1, H2C, and H3, including GET and SSE streaming |
-| `stream` | 8 | Bytestream tunnel: plain (unpublished), raw TCP and TLS via engine listeners (published), TLS via SDK dialer (unpublished), TLS passthrough, TLS with upstream TLS, and ALPN rejection checks |
+| `stream` | 7 | Bytestream tunnel: plain (unpublished), TLS via the Engine listener (published), TLS via SDK dialer (unpublished), TLS passthrough, TLS with upstream TLS, and ALPN rejection checks |
 | `datagram` | 22 | Datagram tunnel: private self-dial, shared transport, guaranteed self-dial, DTLS via SDK dialer (unpublished), DTLS via engine listener (published, with and without upstream DTLS), forced DTLS 1.2/1.3 and fragmented DTLS 1.3, QUIC via SDK dialer (unpublished), QUIC via engine listener (published), SCTP via pion/sctp over SDK datagrams and published DTLS, and ALPN rejection checks |
 | `masque` | 2 | Published HTTP/3 datagram tunnels carrying CONNECT-UDP and CONNECT-IP Extended CONNECT sessions end-to-end, including public authority preservation |
 | `connect` | 9 | All upstream × downstream HTTP version combinations for published authority-form CONNECT (H1, H2C, H3) |
@@ -99,7 +99,7 @@ The runtime scripts are split into two families:
 Set `BIN` to the directory containing the built binaries and execute the protocol matrix runner from the repository root:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export BIN=out/test
 bash run-e2e.sh
 ```
@@ -150,7 +150,7 @@ default.
 Run the runtime forwarding smoke suite:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export BIN=out/test
 bash test/e2e/runtime-forward.sh
 ```
@@ -160,7 +160,7 @@ The forwarding suite covers private bytestreams, published TCP, TLS, HTTP, DTLS,
 Run the same runtime forwarding checks over QUIC control-channel transport:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export BIN=out/test
 bash test/e2e/runtime-forward.sh --quic-transport
 ```
@@ -170,10 +170,10 @@ Use `--auto-transport` for the same matrix with automatic selection. The script 
 Run the reserved TCP address lifecycle against a Control plane and its local engine:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
+export RSTREAM_CONTEXT='tests'
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
 export RSTREAM_RUNTIME_CONTROL_TOKEN='<token allowed to manage the project>'
-export RSTREAM_RUNTIME_PROJECT_ID=<pro-or-enterprise-project-id>
+export RSTREAM_RUNTIME_PROJECT_ID='my-project-id'
 export BIN=out/test
 bash test/e2e/runtime-published-tcp-reservation.sh
 ```
@@ -205,7 +205,7 @@ Run the EE bandwidth-limit matrix against an engine configured with 1 Mbps
 upstream and downstream limits for every plan used by the test context:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export BIN=out/test
 bash test/e2e/runtime-bandwidth-limit.sh
 ```
@@ -233,7 +233,7 @@ The runtime transport proxy suite exercises the agent-to-engine proxy matrix wit
 Run it with:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export RSTREAM_AUTHENTICATION_TOKEN='<pat or auth token valid for the selected project>'
 export RSTREAM_RUNTIME_MASQUE_PROXY_CERT_FILE=/path/to/masque-proxy.crt
 export RSTREAM_RUNTIME_MASQUE_PROXY_KEY_FILE=/path/to/masque-proxy.key
@@ -244,8 +244,8 @@ bash test/e2e/runtime-transport-proxy.sh
 Run the challenge mode runtime suite:
 
 ```sh
-export RSTREAM_CONTEXT=<context>
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
+export RSTREAM_CONTEXT='tests'
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
 export BIN=out/test
 bash test/e2e/runtime-challenge-mode.sh
 ```
@@ -255,9 +255,9 @@ The challenge suite expects the engine challenge backend to point at the same Co
 Run the token, permission, scope, and Tunnel access runtime suite:
 
 ```sh
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
 export RSTREAM_RUNTIME_CONTROL_TOKEN='<pat with account.projects.read-only account.tokens.create account.credentials.read-write>'
-export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='<basic-project-endpoint>'
+export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='my-basic-project'
 
 bash test/e2e/runtime-token-permissions.sh
 ```
@@ -265,10 +265,10 @@ bash test/e2e/runtime-token-permissions.sh
 Run the mTLS runtime suite:
 
 ```sh
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
 export RSTREAM_RUNTIME_CONTROL_TOKEN='<pat with account.projects.read-only account.tokens.create account.credentials.read-write>'
-export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='<basic-project-endpoint>'
-export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT='<pro-project-endpoint>'
+export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='my-basic-project'
+export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT='my-pro-project'
 
 bash test/e2e/runtime-mtls-permissions.sh
 ```
@@ -291,13 +291,15 @@ Run the WebTTY runtime matrix:
 bash test/e2e/webtty-runtime-matrix.sh
 ```
 
-Exercise the real MCP stdio process with eight simultaneous WebTTY inventory calls per round, using both line-delimited and Content-Length framing:
+Set `RSTREAM_BIN` to the CLI binary from [your source build](../docs/001-building-from-source.md#build-on-linux-or-macos).
+The following command exercises eight simultaneous WebTTY inventory calls per
+round, using both line-delimited and Content-Length framing.
 
 ```bash
 python3 test/e2e/mcp-stdio-concurrency.py \
-  --binary ./out/cmd/rstream/dev/main/macos/arm64/release/bin/rstream \
-  --context <non-production-context> \
-  --url rstrm://<test-webtty-server>
+  --binary "$RSTREAM_BIN" \
+  --context 'tests' \
+  --url 'rstrm://test-webtty-server'
 ```
 
 Omit `--url` to exercise only the MCP dispatcher and inventory API. Supplying a
@@ -370,10 +372,10 @@ For the standard local stack, keep the public inputs explicit:
 
 ```sh
 export RSTREAM_CONTEXT=tests
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
-export RSTREAM_RUNTIME_PROJECT_ENDPOINT=<project-endpoint>
-export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT=<basic-project-endpoint>
-export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT=<pro-project-endpoint>
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
+export RSTREAM_RUNTIME_PROJECT_ENDPOINT='my-project-endpoint'
+export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='my-basic-project'
+export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT='my-pro-project'
 export RSTREAM_RUNTIME_CONTROL_TOKEN='<pat with account.projects.read-only account.tokens.create account.credentials.read-write>'
 ```
 
@@ -390,18 +392,18 @@ go test -modfile=out/ice-patch/go.mod ./...
 make rstream
 make test-bins
 
-export RSTREAM_CONTEXT=<context>
+export RSTREAM_CONTEXT='tests'
 export BIN=out/test
 bash run-e2e.sh
 bash test/e2e/runtime-forward.sh
 bash test/e2e/runtime-forward.sh --quic-transport
 
-export RSTREAM_RUNTIME_API_URL=<control-plane-api-url>
+export RSTREAM_RUNTIME_API_URL='https://control.example.com'
 bash test/e2e/runtime-challenge-mode.sh
 
 export RSTREAM_RUNTIME_CONTROL_TOKEN='<pat with account.projects.read-only account.tokens.create account.credentials.read-write>'
-export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='<basic-project-endpoint>'
-export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT='<pro-project-endpoint>'
+export RSTREAM_RUNTIME_BASIC_PROJECT_ENDPOINT='my-basic-project'
+export RSTREAM_RUNTIME_PRO_PROJECT_ENDPOINT='my-pro-project'
 bash test/e2e/runtime-token-permissions.sh
 bash test/e2e/runtime-mtls-permissions.sh
 ```
@@ -415,10 +417,12 @@ The opt-in `integration` build tag adds direct SDK tests against a running Engin
 ```sh
 RSTREAM_GO_E2E_ENGINE=localhost:55443 \
 RSTREAM_GO_E2E_TOKEN="$RSTREAM_AUTHENTICATION_TOKEN" \
-RSTREAM_GO_E2E_TLS_INSECURE=1 \
+RSTREAM_GO_E2E_TLS_CA_FILE=/path/to/engine-ca.pem \
 go test -race -modfile=out/ice-patch/go.mod -tags integration \
-  -run '^TestRealEngine(PrivateBytestreamLivenessAndConcurrency|ControlChannelSurvivesTemporaryNetworkPartition)$' .
+  -run '^TestRealEngine(GetTunnelByID|PrivateBytestreamLivenessAndConcurrency|ControlChannelSurvivesTemporaryNetworkPartition)$' .
 ```
+
+The inventory test creates a private tunnel, looks it up by its assigned ID and checks a missing ID. Its identity needs tunnel creation and tunnel list access. Set `RSTREAM_GO_E2E_TLS_CA_FILE` for an Engine using a private CA.
 
 `RSTREAM_GO_E2E_TLS_INSECURE=1` is only for a local Engine using a generated certificate. It disables certificate verification but does not change TLS SNI routing: use the configured Engine hostname, such as `localhost`, rather than its numeric loopback address.
 

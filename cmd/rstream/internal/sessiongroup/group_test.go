@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -129,4 +130,45 @@ func TestGroupTracksRepeatedCloserInstancesIndependently(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Close() lost a repeated active closer")
 	}
+}
+
+type blockingCloser struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *blockingCloser) Close() error {
+	close(c.entered)
+	<-c.release
+	return nil
+}
+
+func TestEveryCloseWaitsForOwnedCloser(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(t.Context())
+		c := &blockingCloser{entered: make(chan struct{}), release: make(chan struct{})}
+		if !g.Start(c, func(ctx context.Context) { <-ctx.Done() }) {
+			t.Fatal("session rejected")
+		}
+		first, second := make(chan struct{}), make(chan struct{})
+		go func() { g.Close(); close(first) }()
+		<-c.entered
+		synctest.Wait()
+		go func() { g.Close(); close(second) }()
+		synctest.Wait()
+		select {
+		case <-second:
+			t.Error("second Close returned while owned connection cleanup was blocked")
+		default:
+		}
+		// New admissions must be able to acquire the mutex during Close.
+		late := &testCloser{closed: make(chan struct{})}
+		if g.Start(late, func(context.Context) {}) {
+			t.Error("late admission succeeded")
+		}
+		<-late.closed
+		close(c.release)
+		<-first
+		<-second
+	})
 }

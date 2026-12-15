@@ -1,0 +1,57 @@
+# CLI release maintenance
+
+CLI releases are built as immutable candidates and promoted separately after approval. Build workflows must not publish stable packages as a side effect of an ordinary source check.
+
+## Stable promotion
+
+[Build release candidates](../workflows/cross-compile.yml) creates the artifacts
+from a `candidate-vX.Y.Z` tag. Release Please creates this tag on the draft
+commit and leaves `vX.Y.Z` absent. Pushing the latter would expose the Go
+module before the CLI has been qualified.
+
+[Promote stable releases](../workflows/promote-release.yml) requires
+`stable-release` approval. It checks the candidate run, draft, source tag,
+commit, artifact identities and archive checksum before creating `vX.Y.Z` on
+that same commit. The module tag does not trigger a second build.
+
+To rerun promotion, use the candidate run ID. For an npm-only recovery, select `npm_only` with that same candidate.
+The full promotion verifies the native package API downloads before publishing the npm wrapper. An npm-only recovery checks the public downloads selected by the installer against the retained native archives. An existing package version must match the retained archive.
+
+MCP publication reads the version-specific Registry endpoint before and after publishing. An existing version must match the release manifest's server name, version and package descriptors.
+
+When a client changes the wire protocol in `pb/rstream.proto`, verify against the
+Engine version it requires. Release the Engine first if it must understand the
+new client protocol. Confirm that the tagged CLI opens a control channel with
+an authorized identity before stable promotion.
+
+## Package source configuration
+
+Release workflows obtain auxiliary package sources through repository secrets. This keeps non-public repository coordinates out of public source and logs.
+
+| Secret | Use |
+| --- | --- |
+| `RELEASE_NPM_REPOSITORY` | npm distribution source, in `owner/name` format. |
+| `RELEASE_WINGET_REPOSITORY` | Fallback WinGet manifest source, in `owner/name` format. |
+| `GIT_TOKEN` | Authorized access to those release sources. |
+
+Configure these in the release repository before using the affected build or promotion jobs. A missing source fails before checkout; it never selects the current repository as a fallback. Source configuration does not replace candidate integrity checks or the stable-release approval gate.
+
+## WinGet community submission
+
+The hosted fallback source and Microsoft’s community repository are separate distribution channels. After the stable Windows x64 and arm64 archives are published, prepare a matching manifest directory for `microsoft/winget-pkgs`.
+
+Stable promotion adds a **WinGet Community Repository** checklist to the GitHub release notes. The release maintainer updates those two entries as the submission progresses.
+
+1. Validate the version, archive checksums and ZIP contents for x64 and arm64. Submit the version directory as a pull request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). Check the first box on the release and replace the submission instruction with the pull request link. If Microsoft requests changes, use that link to follow the same submission.
+2. After Microsoft merges the manifests, refresh its default community source on Windows and look up the exact release version:
+
+   ```powershell
+   $version = Read-Host "Release version without the leading v"
+   winget source list --name winget
+   winget source update --name winget
+   winget show --id rstream.rstream --exact --version $version --source winget
+   ```
+
+   Confirm the source argument is `https://cdn.winget.microsoft.com/cache`. When the lookup returns that exact package and version, check the second box and record the verification date in UTC. Keep the second box open while the version is missing or the lookup is unavailable.
+
+The public install command is `winget install --id rstream.rstream --exact --source winget`. See the [Windows installation guide](https://rstream.io/docs/getting-started/installation/windows) for end-user installation paths.

@@ -14,6 +14,37 @@ concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 jobs:
+  docker-recovery:
+    name: Docker two-tunnel recovery (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Build the native CLI image and exercise recovery
+        env:
+          ARCH: ${{ matrix.arch }}
+          RSTREAM_CANDIDATE_IMAGE: rstream-recovery:ci
+          RSTREAM_RECOVERY_CYCLES: ${{ github.event_name == 'schedule' && '10' || '4' }}
+        run: |
+          set -euo pipefail
+          make ice-patch
+          image_dir="$RUNNER_TEMP/recovery-image"
+          mkdir -p "$image_dir/linux/$ARCH/release/bin"
+          CGO_ENABLED=0 go build -modfile="$PWD/out/ice-patch/go.mod" -trimpath -o "$image_dir/linux/$ARCH/release/bin/rstream" ./cmd/rstream
+          cp Dockerfile Dockerfile.dockerignore "$image_dir/"
+          docker build --platform "linux/$ARCH" --build-arg BINARY=rstream -t "$RSTREAM_CANDIDATE_IMAGE" "$image_dir"
+          bash test/e2e/docker-recovery.sh
   nuget-runtime:
     name: NuGet candidate packaging and local promotion
     runs-on: ubuntu-24.04
@@ -191,6 +222,8 @@ jobs:
         env:
           GOFLAGS: -modfile=${{ github.workspace }}/out/ice-patch/go.mod
         run: go vet ./...
+      - name: Scan reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - name: Install staticcheck
         run: go -C .github/tools install honnef.co/go/tools/cmd/staticcheck
       - name: Staticcheck
@@ -215,6 +248,8 @@ jobs:
         run: ./test/release-candidate.sh
       - name: Test Docker release publication
         run: ./test/release-docker-image.sh
+      - name: Test MCP Registry publication
+        run: ./test/release-mcp-registry.sh
       - name: Validate release automation
         shell: bash
         run: |
@@ -332,7 +367,7 @@ jobs:
           $env:CGO_ENABLED = '1'
           gcc --version
           if ($LASTEXITCODE -ne 0) { throw 'MinGW is required for the Windows race detector' }
-          go test -race -count=1 -run '^(TestWindowsStdinReader.*|TestRunClientWindows(StdinLifecycle|TerminalGeometry)|TestRunWebTTYClientCaptureForwardsPipedStdin|TestRunWebTTYClientJSONForwardsCommandInput|TestWindowsProcessGroup.*|TestWindowsWebTTYJobOwnsDescendants|TestNativeCompletionCleansOwnedDescendants|TestNativeTerminatePreservesProcessResultAndFinalOutput|TestClientTermination.*|TestClientSessionNativeResultWinsOverPendingLocalClose|TestCaptureCommand.*|TestWebTTYCapture.*|TestSessionIsolationPreservesActiveClientsAndServer)$' ./webtty ./cmd/rstream/cmd
+          go test -race -count=1 -run '^(TestWindowsStdinReader.*|TestRunClientWindows(StdinLifecycle|TerminalGeometry)|TestRunWebTTYClientCaptureForwards(PipedStdin|ExternalProcessPipe)|TestRunWebTTYClientJSONForwardsCommandInput|TestWindowsProcessGroup.*|TestWindowsWebTTYJobOwnsDescendants|TestNativeCompletionCleansOwnedDescendants|TestNativeTerminatePreservesProcessResultAndFinalOutput|TestClientTermination.*|TestClientSessionNativeResultWinsOverPendingLocalClose|TestCaptureCommand.*|TestWebTTYCapture.*|TestSessionIsolationPreservesActiveClientsAndServer)$' ./webtty ./cmd/rstream/cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   webtty-runtime:
     name: WebTTY Go direct profile (partial coverage)

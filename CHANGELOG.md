@@ -1,5 +1,51 @@
 # Changelog
 
+## [1.40.0](https://github.com/rstreamlabs/rstream-go/compare/v1.39.0...v1.40.0) (2026-12-12)
+
+
+### Features
+
+* issue scoped Engine tokens locally or through managed delegation ([#217](https://github.com/rstreamlabs/rstream-go/issues/217)) ([8a8e584](https://github.com/rstreamlabs/rstream-go/commit/8a8e584dc67b452a52f9d918cf651d0f0dfd463e))
+* select local or remote TURN issuance for the active identity ([#215](https://github.com/rstreamlabs/rstream-go/issues/215)) ([e75a422](https://github.com/rstreamlabs/rstream-go/commit/e75a422f3d061877dde2bf463554cbc63f748215))
+* watch client and tunnel inventory across reconnects ([#214](https://github.com/rstreamlabs/rstream-go/issues/214)) ([bad9ebd](https://github.com/rstreamlabs/rstream-go/commit/bad9ebd16e2e35743f7e9774a20d3d83b664244f))
+
+
+### Bug Fixes
+
+* **ci:** verify the exact published MCP server version ([4260a98](https://github.com/rstreamlabs/rstream-go/commit/4260a98859e74d3b2798bdc18e1b5d5370efbadb))
+* **cli:** keep project refresh errors readable in the target picker ([8382bb3](https://github.com/rstreamlabs/rstream-go/commit/8382bb38639adf99954d3248ca7bdbccb3cdbbe0))
+* **cli:** verify Engine credentials without listing resources ([#216](https://github.com/rstreamlabs/rstream-go/issues/216)) ([8a09f30](https://github.com/rstreamlabs/rstream-go/commit/8a09f305b2cc818e9f488324d9370b92caa9d4fd))
+* preserve caller deadlines on late Engine reads ([a052c65](https://github.com/rstreamlabs/rstream-go/commit/a052c65195ac98e673f675ba9588b4cb2c7510f6))
+* read a tunnel by ID through Engine inventory ([97643a8](https://github.com/rstreamlabs/rstream-go/commit/97643a88e75bf23279ffa24eb8c73bc4439713c8))
+* read the TURN allocation hint from the signed PAT header ([59612ef](https://github.com/rstreamlabs/rstream-go/commit/59612ef5634b79afd6c5caaf9a772f5f88737528))
+* recognize relay allocation on scoped personal tokens ([51d17eb](https://github.com/rstreamlabs/rstream-go/commit/51d17eb883db36a688f8da3f0d93b3bb180b81a9))
+* require explicit Engine confirmation when verifying an identity ([e272591](https://github.com/rstreamlabs/rstream-go/commit/e272591b6a6fe12af5f8ff742fe48816589ff6b1))
+* use Go 1.27.5 and scan reachable SDK dependencies ([be53379](https://github.com/rstreamlabs/rstream-go/commit/be53379001b05708c1982a59aee552f3ca725555))
+
+## [1.39.0](https://github.com/rstreamlabs/rstream-go/compare/v1.38.2...v1.39.0) (2026-12-06)
+
+
+### Features
+
+* **mcp:** embed shared Control plane contracts ([c221263](https://github.com/rstreamlabs/rstream-go/commit/c221263c8eb6dfe15d3cae9e5c580d70fe4d69cf))
+* **mcp:** embed shared Control plane contracts ([65de461](https://github.com/rstreamlabs/rstream-go/commit/65de46118956367234a6e87f2c646c8b4d694cd2))
+* **mcp:** expose API contracts and align TURN schemas ([69aff4d](https://github.com/rstreamlabs/rstream-go/commit/69aff4dbe7b7dce5524423ef02e14bf548c06272))
+
+
+### Bug Fixes
+
+* **mcp:** answer pings during concurrent tool calls and validate HTTP versions ([aa27751](https://github.com/rstreamlabs/rstream-go/commit/aa277513fed4883adf0c7b907f0866b268086816))
+
+## [1.38.2](https://github.com/rstreamlabs/rstream-go/compare/v1.38.1...v1.38.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **examples:** fit nested QUIC packets in the datagram tunnel ([7d35f8d](https://github.com/rstreamlabs/rstream-go/commit/7d35f8db28897ef0b0a6196bcf0bc74f16e56b86))
+* reconcile Docker tunnels after missed events and withdraw the last removed route ([#211](https://github.com/rstreamlabs/rstream-go/issues/211)) ([ac59803](https://github.com/rstreamlabs/rstream-go/commit/ac59803ca437a0916eb2b6d8592b4ca1d08e0049))
+* join reconciler shutdown and bound discovery retries ([#210](https://github.com/rstreamlabs/rstream-go/issues/210)) ([e650cca](https://github.com/rstreamlabs/rstream-go/commit/e650cca34edd96c22d1d1e7d580e28c7bbc51e24))
+* recover tunnels after transport and Docker discovery outages ([#209](https://github.com/rstreamlabs/rstream-go/issues/209)) ([770ed58](https://github.com/rstreamlabs/rstream-go/commit/770ed5817518f4d4f44166da33fb0460bef925fe))
+
 ## [1.38.1](https://github.com/rstreamlabs/rstream-go/compare/v1.38.0...v1.38.1) (2026-11-20)
 
 

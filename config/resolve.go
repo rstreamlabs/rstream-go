@@ -18,6 +18,9 @@ import (
 
 const defaultAPIURL = "https://rstream.io"
 
+// ErrEngineRequired indicates that no Engine target was selected.
+var ErrEngineRequired = errors.New("engine is required but not configured")
+
 func DefaultAPIURL() string {
 	return defaultAPIURL
 }
@@ -76,11 +79,14 @@ type Resolved struct {
 	// includes plaintext credentials and is not an authentication credential.
 	CredentialID string
 	mtlsSource   *MTLS
+	// managedToken binds the resolved bearer to this Control plane for automatic issuance.
+	managedToken bool
 }
 
 func Resolve(input ResolveInput) (Resolved, error) {
 	cfg := input.Config
 	apiURLExplicit := NormalizeAPIURL(firstNonEmpty(input.FlagAPIURL, input.EnvAPIURL))
+	explicitTarget := apiURLExplicit != ""
 	contextName := firstNonEmpty(input.FlagContext, input.EnvContext)
 	if !input.IgnoreDefaultContext && contextName == "" && cfg.Defaults.Context != nil {
 		contextName = cfg.Defaults.Context.Name
@@ -165,7 +171,18 @@ func Resolve(input ResolveInput) (Resolved, error) {
 		}
 	}
 	if input.RequireEngine && engine == "" && region == "" {
-		return Resolved{}, errors.New("engine is required but not configured (set --engine or RSTREAM_ENGINE, or select a context via --context, RSTREAM_CONTEXT, or `rstream context use`)")
+		switch {
+		case ctx != nil:
+			return Resolved{}, fmt.Errorf("%w for context %q; set its Engine address with rstream context update", ErrEngineRequired, ctx.Name)
+		case len(cfg.Contexts) > 0:
+			return Resolved{}, fmt.Errorf("%w; select a saved connection with rstream context use <name>, or run rstream ui", ErrEngineRequired)
+		case token != "" && env != nil && env.Auth != nil && env.Auth.Token != nil && firstNonEmpty(input.FlagToken, input.EnvToken) == "":
+			return Resolved{}, fmt.Errorf("%w; no project is selected. Run rstream ui or rstream project use <endpoint>", ErrEngineRequired)
+		case token != "" || mtlsConfig != nil:
+			return Resolved{}, fmt.Errorf("%w; set RSTREAM_ENGINE or create an Engine context with rstream context create", ErrEngineRequired)
+		default:
+			return Resolved{}, fmt.Errorf("%w; for a hosted project, run rstream login, then rstream project use <endpoint>. For a self-hosted Engine, configure its address and credentials with rstream context create", ErrEngineRequired)
+		}
 	}
 	if input.RequireToken && token == "" && mtlsConfig == nil {
 		return Resolved{}, errors.New("authentication is required but not configured (run rstream login, set RSTREAM_AUTHENTICATION_TOKEN, or set RSTREAM_MTLS_CERT_FILE and RSTREAM_MTLS_KEY_FILE)")
@@ -215,7 +232,12 @@ func Resolve(input ResolveInput) (Resolved, error) {
 			mtlsSource = auth.MTLS
 		}
 	}
+	// An overriding bearer does not inherit the saved identity's issuer.
+	// A stored login can still be used without selecting a project.
+	storedToken := firstNonEmpty(input.FlagToken, input.EnvToken) == ""
+	linked := apiURLExplicit != "" || env != nil
 	return Resolved{
+		managedToken:        token != "" && (explicitTarget || storedToken && linked),
 		APIURL:              apiURL,
 		ContextName:         contextName,
 		Environment:         env,

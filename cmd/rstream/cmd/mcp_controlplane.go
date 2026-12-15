@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/config"
 	"github.com/rstreamlabs/rstream-go/controlplane"
 )
@@ -101,9 +103,15 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 	if cfg.Defaults.Context != nil {
 		defaultContext = cfg.Defaults.Context.Name
 	}
-	payload := map[string]any{"config_path": path, "default_context": defaultContext, "selected_context": mcpSelectedContextName(cfg), "contexts": len(cfg.Contexts), "agent_guidance": mcpAgentGuidance()}
+	contracts := map[string]string{
+		"engine_reference": config.DefaultAPIURL() + "/api/engine/openapi.json",
+	}
+	payload := map[string]any{"config_path": path, "default_context": defaultContext, "selected_context": mcpSelectedContextName(cfg), "contexts": len(cfg.Contexts), "agent_guidance": mcpAgentGuidance(), "api_contracts": contracts}
 	if controlErr == nil {
 		payload["api_url"] = controlRuntime.Resolved.APIURL
+		if endpoint := controlPlaneOpenAPIURL(controlRuntime.Resolved.APIURL); endpoint != "" {
+			contracts["control_plane_openapi"] = endpoint
+		}
 		payload["has_login_token"] = controlRuntime.Resolved.Token != ""
 	} else {
 		payload["control_plane_error"] = controlErr.Error()
@@ -121,6 +129,9 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 		return mcpJSONResult(payload, false)
 	}
 	payload["engine"] = runtime.Resolved.Engine
+	if endpoint, err := rstream.EngineOpenAPIURL(runtime.Resolved.Engine); err == nil {
+		contracts["engine_openapi"] = endpoint
+	}
 	payload["has_token"] = runtime.Resolved.Token != ""
 	payload["ready"] = runtime.Resolved.Token != "" && runtime.Resolved.Engine != ""
 	if runtime.Resolved.Token == "" {
@@ -134,6 +145,14 @@ func mcpRuntimeStatus(ctx context.Context) (map[string]any, error) {
 		payload["project_endpoint"] = runtime.Resolved.Context.ProjectEndpoint
 	}
 	return mcpJSONResult(payload, false)
+}
+
+func controlPlaneOpenAPIURL(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return ""
+	}
+	return u.JoinPath("api", "openapi.json").String()
 }
 
 func mcpAgentGuidance() map[string]any {
@@ -151,7 +170,7 @@ func mcpAgentGuidance() map[string]any {
 			"query_token_rules":     "Use rstream.token only for browser watch transports that cannot attach Authorization headers. The token must be a short-lived auth or app token with explicit read-only watch permissions and list-only tunnel resources; do not include personal, create, connect, WebTTY session, or WebTTY log permissions.",
 			"query_token_not_for":   []string{"/api/clients", "/api/tunnels"},
 		},
-		"self_hosted_ce": "Self-hosted rstream Engine CE is a direct-engine runtime, not a Hosted project. It uses rstream/rstream-engine-ce, engine.host and *.t.<engine.host> DNS, static TLS certificates, locally signed JWT agent authentication, direct engine contexts or RSTREAM_ENGINE plus RSTREAM_AUTHENTICATION_TOKEN, Prometheus metrics, bytestream tunnels, published HTTP/TLS over the TCP/TLS listener, and private bytestream tunnels. Do not use Hosted workspaces, projects, billing, plan gates, rstream Auth, WebTTY, HTTP tunnel token auth, challenge mode, managed resource policies, Geo/IP or trusted-IP policies, managed logs, managed TURN, automatic certificates, QUIC, DTLS, or datagram tunnels as CE features. For CLI-created rstream forward tunnels, cleanup means stopping the owning process, and MCP-created resources use their returned MCP cleanup tool.",
+		"self_hosted_ce": "Self-hosted rstream Engine CE is a direct-engine runtime, not a Hosted project. It uses rstream/rstream-engine-ce, engine.host and *.t.<engine.host> DNS, static TLS certificates, locally signed JWT agent authentication, direct engine contexts or RSTREAM_ENGINE plus RSTREAM_AUTHENTICATION_TOKEN, Prometheus metrics, bytestream tunnels, published HTTP/TLS over the TCP/TLS listener, and private bytestream tunnels. Do not use Hosted workspaces, projects, billing, plan gates, rstream Auth, HTTP tunnel token auth, challenge mode, managed resource policies, Geo/IP or trusted-IP policies, managed logs, managed TURN, automatic certificates, QUIC, DTLS, or datagram tunnels as CE features. " + mcpCommunityEditionWebTTY + " For CLI-created rstream forward tunnels, cleanup means stopping the owning process, and MCP-created resources use their returned MCP cleanup tool.",
 	}
 }
 
@@ -474,6 +493,10 @@ func mcpProjectTURNCredentialsCreate(ctx context.Context, args map[string]json.R
 	ttlSeconds, err := mcpOptionalIntArg(args, "ttl_seconds")
 	if err != nil {
 		return nil, err
+	}
+	ttl := mcpSharedControlPlane.TURNTTL
+	if ttlSeconds != nil && (*ttlSeconds < ttl.Minimum || *ttlSeconds > ttl.Maximum) {
+		return nil, fmt.Errorf("ttl_seconds must be between %d and %d", ttl.Minimum, ttl.Maximum)
 	}
 	request := controlplane.CreateTURNCredentialsRequest{TTLSeconds: ttlSeconds}
 	var credentials controlplane.TURNCredentials

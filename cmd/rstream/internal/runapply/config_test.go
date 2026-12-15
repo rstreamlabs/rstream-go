@@ -627,3 +627,18 @@ tunnels:
 		t.Fatal("inline transport alias lost")
 	}
 }
+
+func TestInlineContextUsesEngineTLSSettings(t *testing.T) {
+	transport := &config.TransportConfig{TLS: &config.TLSConfig{ServerName: "engine.test"}}
+	resolved, err := resolveInlineContext("backend:443", "token", transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.TLSClientConfig == nil || resolved.TLSClientConfig.ServerName != "engine.test" || resolved.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("the inline context did not propagate the verified Engine TLS identity to the runner")
+	}
+	transport.TLS.CAFile = filepath.Join(t.TempDir(), "missing-ca.pem")
+	if _, err := resolveInlineContext("backend:443", "token", transport); err == nil {
+		t.Fatal("missing trust file was accepted")
+	}
+}

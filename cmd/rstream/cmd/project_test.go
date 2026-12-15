@@ -4,7 +4,13 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -276,4 +282,102 @@ func projectListFlagsCommand() *cobra.Command {
 	command.Flags().String("sort", "", "")
 	command.Flags().String("order", "", "")
 	return command
+}
+
+func TestResolveProjectReference(t *testing.T) {
+	const projectID = "c123456789012345678901234"
+	const projects = "/api/projects/tunnels"
+	p1 := controlplane.Project{ID: projectID, WorkspaceID: "one", Name: "Prod Service", Endpoint: "fa004e00", Routing: "regional"}
+	p2 := controlplane.Project{ID: "different", WorkspaceID: "two", Name: p1.Name, Endpoint: "fa004e01", Routing: "regional"}
+	for _, test := range []struct {
+		name, ref, workspace, failure string
+		directStatus                  int
+		paths                         []string
+		pages                         [][]controlplane.Project
+	}{
+		{name: "endpoint", ref: p1.Endpoint, paths: []string{projects + "/resolve/" + p1.Endpoint}},
+		{name: "id", ref: projectID, paths: []string{projects + "/" + projectID}},
+		{name: "outside workspace", ref: p1.Endpoint, workspace: "two", paths: []string{projects + "/resolve/" + p1.Endpoint}, failure: "outside"},
+		{name: "name", ref: p1.Name, paths: []string{projects}, pages: [][]controlplane.Project{{p1}}},
+		{name: "workspace", ref: p1.Name, workspace: "one", paths: []string{"/api/workspaces/one/projects/tunnels"}, pages: [][]controlplane.Project{{p1}}},
+		{name: "homonym on later page", ref: p1.Name, paths: []string{projects, projects}, pages: [][]controlplane.Project{{p1}, {p2}}, failure: p2.Endpoint},
+		{name: "partial name", ref: "Prod", paths: []string{projects}, pages: [][]controlplane.Project{{p1}}, failure: "was not found"},
+		{name: "fallback after missing endpoint", ref: "prod", directStatus: 404, paths: []string{projects + "/resolve/prod", projects}, pages: [][]controlplane.Project{{{ID: projectID, Name: "prod", Routing: "global"}}}},
+		{name: "permission", ref: p1.Endpoint, directStatus: 403, paths: []string{projects + "/resolve/" + p1.Endpoint}, failure: "not authorized"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var paths []string
+			page := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.Query().Has("page") {
+					if page >= len(test.pages) || r.URL.Query().Get("q") != test.ref || r.URL.Query().Get("page") != strconv.Itoa(page+1) {
+						t.Errorf("unexpected list request %s", r.URL)
+						w.WriteHeader(400)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(controlplane.ListProjectsResponse{Projects: test.pages[page], TotalPages: len(test.pages)})
+					page++
+					return
+				}
+				if test.directStatus != 0 {
+					w.WriteHeader(test.directStatus)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(p1)
+			}))
+			defer server.Close()
+			got, err := resolveProjectReference(t.Context(), controlplane.NewClient(server.URL, "token"), test.ref, test.workspace)
+			if test.failure == "" && (err != nil || got.ID != projectID) {
+				t.Fatalf("project=%v err=%v", got, err)
+			}
+			if test.failure != "" && (err == nil || !strings.Contains(err.Error(), test.failure)) {
+				t.Fatalf("err=%v, want %q", err, test.failure)
+			}
+			if !slices.Equal(paths, test.paths) {
+				t.Errorf("paths=%v, want %v", paths, test.paths)
+			}
+		})
+	}
+}
+
+func TestResourceProjectSelectionFlags(t *testing.T) {
+	t.Setenv("RSTREAM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "fixture-token")
+	t.Setenv("RSTREAM_CONTEXT", "")
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/projects/tunnels/resolve/demo" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(controlplane.Project{ID: "project-id", Endpoint: "demo", Routing: "regional"})
+	}))
+	defer server.Close()
+	t.Setenv("RSTREAM_API_URL", server.URL)
+	for _, test := range []struct {
+		flag, ref, want string
+		calls           int
+	}{
+		{"project-id", "project-id", "project-id", 0},
+		{"project", "demo", "project-id", 1},
+		{"project-id", " ", "", 0},
+	} {
+		cmd := &cobra.Command{Use: "resource"}
+		cmd.SetContext(t.Context())
+		addProjectSelectionFlags(cmd)
+		mustSetFlag(t, cmd, test.flag, test.ref)
+		before := calls
+		_, id, err := projectResourceClient(cmd)
+		if id != test.want || (err != nil) != (test.want == "") || calls-before != test.calls {
+			t.Errorf("%s %q: id=%q err=%v requests=%d", test.flag, test.ref, id, err, calls-before)
+		}
+	}
+	cmd := &cobra.Command{Use: "resource"}
+	addProjectSelectionFlags(cmd)
+	mustSetFlag(t, cmd, "project", "demo")
+	mustSetFlag(t, cmd, "project-id", "id")
+	if err := cmd.ValidateFlagGroups(); err == nil {
+		t.Fatal("accepted both selectors")
+	}
 }

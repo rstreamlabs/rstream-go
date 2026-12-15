@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +39,19 @@ func TestCreateTURNCredentialsAutoUsesPATDerivation(t *testing.T) {
 	}
 	if len(res.URLs) != 4 || res.TTL != int(defaultTURNCredentialTTL.Seconds()) {
 		t.Fatalf("unexpected response: %+v", res)
+	}
+}
+
+func TestCancelledTURNRequestStopsBeforeLocalDerivation(t *testing.T) {
+	token := turnTestToken(t, map[string]any{"type": "pat", "token_endpoint": "b95faf7f", "exp": time.Now().Add(time.Hour).Unix(), "permissions": []string{"turn.relay.allocate"}})
+	opts := CreateTURNCredentialsOptions{Token: token, ProjectEndpoint: "abc12345", ClusterDomain: "relay.example.test"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client := &Client{Token: &token}
+	for _, create := range []func(context.Context, CreateTURNCredentialsOptions) (*TURNCredentials, error){CreateTURNCredentials, client.CreateTURNCredentials} {
+		if result, err := create(ctx, opts); result != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled request returned credentials=%v, error=%v", result != nil, err)
+		}
 	}
 }
 

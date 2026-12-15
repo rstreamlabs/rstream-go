@@ -4,8 +4,11 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -48,6 +51,24 @@ type uiTargetDiscovery struct {
 	Targets          []uiTarget
 	ProjectError     error
 	WorkspaceWarning error
+	projectScope     [sha256.Size]byte
+}
+
+var errUIProjectLoginRequired = errors.New("authentication is not configured")
+
+func transientProjectError(err error) bool {
+	var remote *controlplane.APIError
+	if errors.As(err, &remote) {
+		switch remote.StatusCode {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	var op *net.OpError
+	var network net.Error
+	return errors.As(err, &op) || errors.As(err, &network) && network.Timeout()
 }
 
 func uiRuntimeOptionsFromCommand(cmd *cobra.Command) uiRuntimeOptions {
@@ -97,6 +118,8 @@ func (r *uiRuntimeResolver) discoverTargets(ctx context.Context, runtime *resolv
 		discovery.ProjectError = err
 		return discovery
 	}
+	// Never carry a previous project list across authorities or identities.
+	discovery.projectScope = sha256.Sum256(fmt.Appendf(nil, "%q %q %q", apiURL, token, headers))
 	client := controlplane.NewClient(apiURL, token, controlplane.WithHeaders(headers))
 	workspaces, workspaceErr := client.ListWorkspaces(ctx)
 	if workspaceErr != nil {
@@ -267,11 +290,17 @@ func (r *uiRuntimeResolver) controlPlaneCredentials(cfg config.Config, runtime *
 	if apiURL == "" && runtime != nil && runtime.Resolved.Context != nil {
 		apiURL = config.NormalizeAPIURL(runtime.Resolved.Context.APIURL)
 	}
+	if apiURL == "" && runtime != nil && runtime.Resolved.Context == nil && runtime.Resolved.Engine == "" {
+		apiURL = config.NormalizeAPIURL(runtime.Resolved.APIURL)
+		if strings.TrimSpace(r.options.environment.Token) != "" {
+			return "", "", errors.New("set RSTREAM_ENGINE for this token, or select its Control plane with --api-url")
+		}
+	}
 	if apiURL == "" {
 		return "", "", errors.New("control plane is not configured for the current context; local contexts remain available")
 	}
 	env := r.options.environment
-	resolved, err := config.Resolve(config.ResolveInput{Config: cfg, FlagAPIURL: apiURL, EnvToken: env.Token, IgnoreDefaultContext: true, RequireToken: true, ResolveToken: true, TokenOnly: true})
+	resolved, err := config.Resolve(config.ResolveInput{Config: cfg, FlagAPIURL: apiURL, EnvToken: env.Token, IgnoreDefaultContext: true, ResolveToken: true, TokenOnly: true})
 	if err == nil && strings.TrimSpace(resolved.Token) != "" {
 		return apiURL, resolved.Token, nil
 	}
@@ -281,7 +310,7 @@ func (r *uiRuntimeResolver) controlPlaneCredentials(cfg config.Config, runtime *
 	if err != nil {
 		return "", "", fmt.Errorf("control plane unavailable for %s: %w; local contexts remain available", apiURL, err)
 	}
-	return "", "", fmt.Errorf("control plane unavailable for %s: authentication is not configured; local contexts remain available", apiURL)
+	return "", "", fmt.Errorf("control plane unavailable for %s: %w; local contexts remain available", apiURL, errUIProjectLoginRequired)
 }
 
 func listAllUIProjects(ctx context.Context, client *controlplane.Client) ([]controlplane.Project, error) {

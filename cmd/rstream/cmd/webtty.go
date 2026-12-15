@@ -200,6 +200,9 @@ rstream webtty server -v --listen 127.0.0.1:8080 --allow-unauthenticated`),
 		})
 		cancel()
 		generations.Wait()
+		if err == context.Canceled && ctx.Err() == context.Canceled {
+			return nil
+		}
 		return err
 	},
 }
@@ -267,6 +270,9 @@ func runWebTTYServerRetryLoop(ctx context.Context, logger *slog.Logger, autoReco
 		if err == nil {
 			return nil
 		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !autoReconnect || !webTTYServerRetryableError(err) {
 			return err
 		}
@@ -308,14 +314,11 @@ func webTTYServerRetryableError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
 	var engineErr *rstream.EngineError
 	if errors.As(err, &engineErr) {
 		return engineErr.Retryable()
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
 		return true
 	}
 	var netErr net.Error
@@ -487,6 +490,14 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 	}()
 	address := ""
 	if useRstream {
+		props := newWebTTYServerTunnelProperties(cmd, serverEnrollment)
+		applyWebTTYRuntimeSecurityLabels(props.Labels, payloadCryptoConfig, serverEnrollment, requireClientProof, hostKeyID)
+		if err := applyWebTTYStableHostname(&props, runtime.Resolved.StableDomainEndpoint(), stableHostname); err != nil {
+			return err
+		}
+		if err := applyWebTTYServerAdmissionLabel(&props, serverEnrollment); err != nil {
+			return err
+		}
 		client, err := newClientFromResolved(runtime.Resolved)
 		if err != nil {
 			return fmt.Errorf("failed to create rstream client: %w", err)
@@ -497,14 +508,6 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 			return fmt.Errorf("failed to connect to rstream engine server: %w", err)
 		}
 		admissionEnded = ctrl.Done()
-		props := newWebTTYServerTunnelProperties(cmd, serverEnrollment)
-		applyWebTTYRuntimeSecurityLabels(props.Labels, payloadCryptoConfig, serverEnrollment, requireClientProof, hostKeyID)
-		if err := applyWebTTYStableHostname(&props, runtime.Resolved.StableDomainEndpoint(), stableHostname); err != nil {
-			return err
-		}
-		if err := applyWebTTYServerAdmissionLabel(&props, serverEnrollment); err != nil {
-			return err
-		}
 		tunnel, err := ctrl.CreateTunnel(ctx, props)
 		if err != nil {
 			if closeErr := ctrl.Close(); closeErr != nil {

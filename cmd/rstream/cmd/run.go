@@ -4,16 +4,23 @@ package cmd
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"time"
 
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/netretry"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/reconciler"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runapply"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/rundocker"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runengine"
 	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/runmodel"
 	"github.com/rstreamlabs/rstream-go/config"
+	"github.com/rstreamlabs/rstream-go/controlplane"
 	"github.com/spf13/cobra"
 )
 
@@ -86,13 +93,18 @@ var runCmd = &cobra.Command{
 		dockerDefault, _ := cmd.Flags().GetString("docker-default-context")
 		dockerAllowContextLabels, _ := cmd.Flags().GetBool("docker-allow-context-labels")
 		if dockerDefault != "" {
-			resolved, err := lookup(dockerDefault)
+			resolved, err := resolveDockerDefaultContext(ctx, dockerDefault, lookup, watch, logger)
+			if ctx.Err() != nil {
+				return runStopError(ctx)
+			}
 			if err != nil {
 				return err
 			}
 			fallback = resolved
 		}
-		source, err := rundocker.NewSource(dockerSocket, dockerNetwork, fallback, lookup, dockerAllowContextLabels, slog.With("component", "run.docker"))
+		source, err := rundocker.NewSource(rundocker.Options{
+			Socket: dockerSocket, Network: dockerNetwork, Watch: watch, AllowContextLabels: dockerAllowContextLabels,
+		}, fallback, lookup, slog.With("component", "run.docker"))
 		if err != nil {
 			return err
 		}
@@ -117,54 +129,133 @@ func init() {
 
 func runLoop(ctx context.Context, source interface {
 	List(context.Context) ([]runmodel.DesiredTunnel, error)
-	Watch(context.Context) (<-chan struct{}, error)
+	Watch(context.Context) (<-chan error, error)
 }, recon *reconciler.Reconciler, watch bool, logger *slog.Logger) error {
 	apply := func() error {
-		desired, err := source.List(ctx)
-		if err != nil {
-			if cause := context.Cause(ctx); cause != nil {
-				return cause
+		desired, listErr := source.List(ctx)
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if listErr != nil {
+			listErr = fmt.Errorf("load desired state: %w", listErr)
+			// A watched Docker snapshot can contain valid peers alongside an
+			// unresolved project. Apply it before scheduling the lookup retry.
+			if desired == nil || !errors.Is(listErr, runmodel.ErrProjectUnavailable) {
+				return listErr
 			}
-			logger.Warn("Failed to load desired state", "error", err)
-			return err
 		}
 		if err := recon.Reconcile(desired); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			logger.Warn("Failed to reconcile desired state", "error", err)
-			return err
+			return errors.Join(listErr, fmt.Errorf("reconcile desired state: %w", err))
 		}
-		return nil
-	}
-	if err := apply(); err != nil && !watch {
-		return err
+		return listErr
 	}
 	if !watch {
-		<-ctx.Done()
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil
+		if err := apply(); err != nil {
+			return err
 		}
-		return ctx.Err()
+		<-ctx.Done()
+		return runStopError(ctx)
 	}
-	ch, err := source.Watch(ctx)
-	if err != nil {
-		return err
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		started := time.Now()
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		events, err := source.Watch(watchCtx)
+		if ctx.Err() != nil {
+			stopWatch()
+			if events != nil {
+				for range events {
+				}
+			}
+			break
+		}
+		if err != nil {
+			stopWatch()
+			return err
+		}
+		err = applyWatchedState(ctx, events, logger, apply)
+		stopWatch()
+		// The source closes its channel after its watcher has released its resources.
+		for range events {
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if rundocker.IsPermanentAPIError(err) {
+			return err
+		}
+		if time.Since(started) >= 30*time.Second {
+			backoff.Reset()
+		}
+		delay := netretry.Jitter(backoff.Next())
+		logger.Warn("Watch ended; resubscribing", "error", err, "retry_in", delay)
+		if !netretry.Wait(ctx, delay) {
+			break
+		}
+	}
+	return runStopError(ctx)
+}
+
+func applyWatchedState(ctx context.Context, events <-chan error, logger *slog.Logger, apply func() error) error {
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		var retryDelay time.Duration
+		err := apply()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if rundocker.IsPermanentAPIError(err) {
+			return err
+		}
+		if errors.Is(err, rundocker.ErrInventoryUnavailable) || errors.Is(err, runmodel.ErrProjectUnavailable) {
+			retryDelay = netretry.Jitter(backoff.Next())
+			logger.Warn("Desired state unavailable; retrying", "error", err, "retry_in", retryDelay)
+		} else {
+			if err != nil {
+				logger.Warn("Failed to apply desired state; waiting for a change", "error", err)
+			}
+			backoff.Reset()
+		}
+		if err := waitForWatchedChange(ctx, events, retryDelay); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func waitForWatchedChange(ctx context.Context, events <-chan error, retryDelay time.Duration) error {
+	var retry <-chan time.Time
+	if retryDelay > 0 {
+		timer := time.NewTimer(retryDelay)
+		defer timer.Stop()
+		retry = timer.C
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return nil
-			}
 			return ctx.Err()
-		case _, ok := <-ch:
+		case err, ok := <-events:
 			if !ok {
-				return nil
+				return io.EOF
 			}
-			_ = apply()
+			// The scheduled full inventory includes all intervening changes.
+			if err != nil || retry == nil {
+				return err
+			}
+		case <-retry:
+			return nil
 		}
 	}
+}
+
+func runStopError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	return ctx.Err()
 }
 
 func loadRuntimeContext(cmd *cobra.Command) (config.Resolved, config.Config, config.EnvSettings, error) {
@@ -206,8 +297,42 @@ func resolveNamedContext(cfg config.Config, env config.EnvSettings, cmd *cobra.C
 	}
 	if resolved.Region != "" {
 		if err := resolveRuntimeRegion(cmd, cfg, &resolved); err != nil {
-			return config.Resolved{}, err
+			return config.Resolved{}, runProjectLookupError(err)
 		}
 	}
 	return resolved, nil
+}
+
+func runProjectLookupError(err error) error {
+	var response *controlplane.APIError
+	var certificate *tls.CertificateVerificationError
+	var network *net.OpError
+	switch {
+	case errors.As(err, &response):
+		if response.StatusCode != http.StatusTooManyRequests && response.StatusCode != http.StatusRequestTimeout && response.StatusCode < 500 {
+			return err
+		}
+	case errors.As(err, &certificate):
+		return err
+	case errors.As(err, &network), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %w", runmodel.ErrProjectUnavailable, err)
+}
+
+func resolveDockerDefaultContext(ctx context.Context, name string, lookup rundocker.ContextLookup, watch bool, logger *slog.Logger) (runmodel.ResolvedContext, error) {
+	backoff := netretry.NewBackoff(time.Second, 30*time.Second)
+	for ctx.Err() == nil {
+		resolved, err := lookup(name)
+		if !watch || !errors.Is(err, runmodel.ErrProjectUnavailable) {
+			return resolved, err
+		}
+		delay := netretry.Jitter(backoff.Next())
+		logger.Warn("Docker default context lookup failed", "context", name, "error", err, "retry_in", delay)
+		if !netretry.Wait(ctx, delay) {
+			break
+		}
+	}
+	return runmodel.ResolvedContext{}, context.Cause(ctx)
 }
