@@ -30,6 +30,10 @@ automatic transport mode, an unavailable QUIC handshake can fall back to TCP
 before sending the request. A credential refusal or an already-sent request
 does not trigger fallback. The WebSocket adapter uses TLS/TCP.
 
+If the first attempt to read an inventory over HTTP/3 times out, the SDK
+retries once on a fresh connection within the original request deadline.
+An open event stream can continue on the previous connection.
+
 ## Follow the current inventory
 
 `ListClients` and `ListTunnels` return the visible rows for one request.

@@ -203,6 +203,8 @@ func (c *Client) apiHttpClient() (*http.Client, error) {
 	}, nil
 }
 
+var errAPIReadAttemptTimeout = fmt.Errorf("API read attempt: %w", context.DeadlineExceeded)
+
 func (c *Client) apiDo(ctx context.Context, method, path string, query url.Values, body io.Reader, engine, token *string) ([]byte, int, error) {
 	if ctx == nil {
 		return nil, 0, errors.New("API request context is required")
@@ -238,7 +240,7 @@ func (c *Client) apiDo(ctx context.Context, method, path string, query url.Value
 		attemptCtx := requestCtx
 		var attemptCancel context.CancelFunc
 		if retryable && attempt < apiRequestAttempts {
-			attemptCtx, attemptCancel = context.WithTimeout(requestCtx, apiAttemptTimeout)
+			attemptCtx, attemptCancel = context.WithTimeoutCause(requestCtx, apiAttemptTimeout, errAPIReadAttemptTimeout)
 		}
 		responseBody, status, err := apiRequest(attemptCtx, httpc, method, url, path, body, token)
 		if attemptCancel != nil {

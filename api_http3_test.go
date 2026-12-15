@@ -164,3 +164,133 @@ func TestAPIHTTP3CloseCancelsPendingHandshake(t *testing.T) {
 		t.Fatal("Close left QUIC handshake running")
 	}
 }
+
+func TestAPIHTTP3ReadRetryLeavesActiveStreamIntact(t *testing.T) {
+	for _, stage := range []string{"headers", "body"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			f := newDiscoveryFixture(t, nil, true, false)
+			f.client.MTLSAPIURL = f.dedicated.URL + "/api"
+			if stage == "headers" {
+				f.client.Transport = &QUICTransport{}
+			} else {
+				f.client.Transport = &AutoTransport{}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var streamAddr atomic.Value
+			var attempts atomic.Int32
+			resume := make(chan struct{})
+			serveAPIHTTP3(t, f.dedicated.Listener.Addr().String(), f.dedicated.TLS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/sse" {
+					streamAddr.Store(r.RemoteAddr)
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: {\"type\":\"ready\"}\n\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-resume:
+						_, _ = io.WriteString(w, "data: {\"type\":\"resumed\"}\n\n")
+					case <-ctx.Done():
+					case <-r.Context().Done():
+					}
+					return
+				}
+				attempt := attempts.Add(1)
+				if r.RemoteAddr == streamAddr.Load() {
+					if stage == "body" {
+						w.WriteHeader(http.StatusOK)
+						w.(http.Flusher).Flush()
+					}
+					select {
+					case <-r.Context().Done():
+					case <-ctx.Done():
+					}
+					return
+				}
+				if attempt != 2 {
+					t.Errorf("fresh connection on attempt %d, want the second", attempt)
+				}
+				f.dedicated.Config.Handler.ServeHTTP(w, r)
+			}))
+			ready := make(chan struct{}, 1)
+			done := make(chan error, 1)
+			go func() {
+				done <- f.client.WatchSSE(ctx, nil, func(e Event) error {
+					if e.Type == "ready" {
+						ready <- struct{}{}
+						return nil
+					}
+					if e.Type != "resumed" {
+						return errors.New("unexpected event")
+					}
+					return io.EOF
+				})
+			}()
+			select {
+			case <-ready:
+			case err := <-done:
+				t.Fatalf("watch startup: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			f.client.CloseIdleConnections()
+			_, err := f.client.ListTunnels(ctx, nil)
+			close(resume)
+			if err != nil {
+				t.Errorf("list after stalled %s: %v", stage, err)
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("watch interrupted: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if attempts.Load() != 2 || f.certificates.Load() != 2 || f.connections.Load() != 0 {
+				t.Fatalf("requests=%d QUIC handshakes=%d TCP connections=%d", attempts.Load(), f.certificates.Load(), f.connections.Load())
+			}
+			pool := f.client.apiHTTP3
+			if err := f.client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			pool.mu.Lock()
+			defer pool.mu.Unlock()
+			if len(pool.dialers) != 0 {
+				t.Fatal("client retained QUIC sockets")
+			}
+		})
+	}
+}
+
+func TestAPIHTTP3CallerCancellationKeepsConnection(t *testing.T) {
+	f := newDiscoveryFixture(t, nil, true, false)
+	f.client.MTLSAPIURL = f.dedicated.URL + "/api"
+	f.client.Transport = &QUICTransport{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var requests atomic.Int32
+	serveAPIHTTP3(t, f.dedicated.Listener.Addr().String(), f.dedicated.TLS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			cancel()
+			return
+		}
+		f.dedicated.Config.Handler.ServeHTTP(w, r)
+	}))
+	if _, err := f.client.ListTunnels(ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled read: %v", err)
+	}
+	if _, err := f.client.ListClients(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 2 || f.certificates.Load() != 1 {
+		t.Fatalf("requests=%d QUIC handshakes=%d", requests.Load(), f.certificates.Load())
+	}
+	f.client.CloseIdleConnections()
+	if _, err := f.client.ListTunnels(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 3 || f.certificates.Load() != 2 {
+		t.Fatalf("after idle close: requests=%d QUIC handshakes=%d", requests.Load(), f.certificates.Load())
+	}
+}
