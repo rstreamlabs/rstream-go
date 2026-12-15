@@ -10,9 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const [filesURL, dashboardURL, untrustedURL] = process.argv.slice(2);
 assert.ok(filesURL && dashboardURL && untrustedURL, "expected files, dashboard and untrusted URLs");
 const chrome = process.env.RSTREAM_CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const timeout = Number(process.env.RSTREAM_CORS_TEST_TIMEOUT_MS ?? 30000);
-assert.ok(Number.isInteger(timeout) && timeout > 0 && timeout <= 30000, "invalid CORS browser timeout");
-const signal = AbortSignal.timeout(timeout);
+const signal = AbortSignal.timeout(30000);
 const profile = await mkdtemp(join(tmpdir(), "rstream-cors-browser-"));
 const certificateArgs = process.env.RSTREAM_CORS_TEST_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.RSTREAM_CORS_TEST_SPKI}`] : [];
 // Keep the temporary macOS profile independent of the login keychain.
