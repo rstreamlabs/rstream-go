@@ -56,7 +56,8 @@ function connect(url) {
     };
     signal.addEventListener("abort", () => {
       fail("deadline exceeded");
-      socket.close();
+      // An open socket is still needed to shut Chrome down in finally.
+      if (socket.readyState === WebSocket.CONNECTING) socket.close();
     }, { once: true });
     socket.addEventListener("error", () => fail("failed"), { once: true });
     socket.addEventListener("close", () => fail("closed"), { once: true });
@@ -143,13 +144,17 @@ try {
   assert.equal(blocked, true);
   console.log("Browser CORS: discovery, WebDAV listing, upload, download, range, errors and rejected origin passed");
 } finally {
-  if (cdp) await Promise.race([cdp.send("Browser.close").catch(() => {}), delay(2000, undefined, { ref: false })]);
-  cdp?.close();
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  await Promise.race([exit.catch(() => {}), delay(2000, undefined, { ref: false })]);
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-    await Promise.race([exit.catch(() => {}), delay(2000, undefined, { ref: false })]);
+  const waitForExit = () => Promise.race([exit.catch(() => {}), delay(2000, undefined, { ref: false })]);
+  if (cdp) {
+    // Let Chrome finish writing the profile before removing it.
+    void cdp.send("Browser.close").catch(() => {});
+    await waitForExit();
+    cdp.close();
+  }
+  for (const signalName of ["SIGTERM", "SIGKILL"]) {
+    if (child.exitCode !== null || child.signalCode !== null) break;
+    child.kill(signalName);
+    await waitForExit();
   }
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
