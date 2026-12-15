@@ -25,3 +25,29 @@ func TestBenchmarkRejectsUnboundedDatagramTimingBeforeIO(t *testing.T) {
 		})
 	}
 }
+
+func TestRoutingOverridePreservesExplicitValues(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		args             []string
+		present, enabled bool
+	}{
+		{"standalone", []string{"--other"}, false, false},
+		{"regional", []string{"--cross-region=false"}, true, false},
+		{"global", []string{"--cross-region=true"}, true, true},
+		{"implicit true", []string{"--cross-region"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := flag.NewFlagSet("transport", flag.ContinueOnError)
+			enabled := flags.Bool("cross-region", false, "")
+			flags.Bool("other", false, "")
+			if err := flags.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			got := routingOverride(flags, *enabled)
+			if (got != nil) != tc.present || got != nil && *got != tc.enabled {
+				t.Fatalf("routing override for %q: present=%t, enabled=%t", tc.args, got != nil, got != nil && *got)
+			}
+		})
+	}
+}

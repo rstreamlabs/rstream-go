@@ -263,6 +263,18 @@ func datagramProbe(ctx context.Context, client *rstream.Client, target rstream.A
 	return errors.Join(err, cpuErr)
 }
 
+// A standalone Engine rejects a routing override even when its value is false.
+// Keep explicit Edge Network settings distinct from an omitted flag.
+func routingOverride(flags *flag.FlagSet, enabled bool) *bool {
+	var override *bool
+	flags.Visit(func(option *flag.Flag) {
+		if option.Name == "cross-region" {
+			override = &enabled
+		}
+	})
+	return override
+}
+
 func run() (out result, err error) {
 	ownerEngine := flag.String("owner", "", "Owner engine host:port")
 	peerEngine := flag.String("peer", "", "Consumer engine host:port")
@@ -312,11 +324,18 @@ func run() (out result, err error) {
 		tunnelType = rstream.TunnelTypeDatagram
 	}
 	name := fmt.Sprintf("transport-benchmark-%d", time.Now().UnixNano())
-	tunnel, err := control.CreateTunnel(ctx, rstream.TunnelProperties{Name: &name, Type: &tunnelType, Publish: rstream.BoolPtr(false), AllowCrossRegionRouting: &out.CrossRegion})
+	tunnel, err := control.CreateTunnel(ctx, rstream.TunnelProperties{Name: &name, Type: &tunnelType, Publish: rstream.BoolPtr(false), AllowCrossRegionRouting: routingOverride(flag.CommandLine, out.CrossRegion)})
 	if err != nil {
 		return out, err
 	}
 	defer tunnel.Close()
+	properties, err := tunnel.Properties()
+	if err != nil {
+		return out, err
+	}
+	if allowed := properties.AllowCrossRegionRouting; allowed != nil && *allowed != out.CrossRegion {
+		return out, errors.New("tunnel routing differs from the benchmark configuration; set --cross-region explicitly on an Edge Network fixture")
+	}
 	serverCtx, stopServer := context.WithCancel(ctx)
 	serverDone := make(chan error, 1)
 	go func() {

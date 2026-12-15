@@ -17,7 +17,7 @@ The output directory must already exist. Run the binary on Linux with disposable
 | `RSTREAM_AUTHENTICATION_TOKEN` | Temporary fixture token shared by the two clients. | Required; never use a personal/deployed credential. |
 | `--transport` | tls or quic client-to-Engine transport. | quic; no automatic selection in this probe. |
 | `--workload` | stream, mixed, slow, cancel or datagram. | stream; see observations below. |
-| `--cross-region` | Boolean permitting cross-region tunnel routing. | false; requires a fixture supporting that route. |
+| `--cross-region` | Omit for a standalone fixture. For an Edge Network fixture, set `--cross-region=false` for direct routing or `--cross-region=true` to allow a cross-region route. | The probe expects direct routing by default and rejects a conflicting Engine setting. |
 | `--pings` | Number of stream-latency samples. | 100; range 1–10000. |
 | `--bytes` | Bulk stream payload size in bytes. | 16777216 (16 MiB); range 1–2147483648. |
 | `--packets` | Number of datagrams. | 1000; range 1–100000. |
