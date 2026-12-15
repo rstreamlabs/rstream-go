@@ -62,3 +62,24 @@ Stable promotion adds a **WinGet Community Repository** checklist to the GitHub 
    Confirm the source argument is `https://cdn.winget.microsoft.com/cache`. When the lookup returns that exact package and version, check the second box and record the verification date in UTC. Keep the second box open while the version is missing or the lookup is unavailable.
 
 The public install command is `winget install --id rstream.rstream --exact --source winget`. See the [Windows installation guide](https://rstream.io/docs/getting-started/installation/windows) for end-user installation paths.
+
+## Publish the whoami demo image
+
+[whoami](../../cmd/whoami) has its own version and publishes only to
+`docker.io/rstream/whoami`. Its workflow creates no Git tag or CLI release.
+
+1. Update [VERSION](../../cmd/whoami/VERSION) in the same PR as the server or
+   image change. Review the Dockerfile and both native HTTP test results.
+2. After merge, start [whoami demo image](../workflows/whoami.yml) from
+   `main` and enter the exact version, without `v`. Check the commit,
+   version and index digest in the build summary. Both Linux runners exercise
+   the same retained OCI archive before the `stable-release` review.
+3. Approve only the intended candidate. The job checks the current commit
+   and archive checksum, then promotes the version and `latest` using
+   `DOCKERHUB_TOKEN`. Check both tags from a signed-out client and run
+   the [quick start](../../cmd/whoami/README.md) before updating the examples.
+
+If publication stops partway through, rerun the failed job within 14 days
+to reuse the archive. A conflicting version digest stops promotion. If the
+archive expired or `main` moved after a partial publication, inspect both
+tags and use a new version for a new build. Never replace a released version.

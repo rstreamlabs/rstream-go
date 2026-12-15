@@ -1,0 +1,121 @@
+name: whoami demo image
+
+on:
+  pull_request:
+    paths:
+      - cmd/whoami/**
+      - test/e2e/whoami-image.sh
+      - .github/workflows/whoami.yml
+      - .github/scripts/publish-docker-image.sh
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Confirm the version in cmd/whoami/VERSION to publish from main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: docker.io/rstream/whoami
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      checksum: ${{ steps.build.outputs.checksum }}
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build one versioned archive
+        id: build
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$(cat cmd/whoami/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_EVENT_NAME" == pull_request || "$REQUESTED" == "$version" ]]
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:$version" --tag "$IMAGE:latest" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            --output type=oci,dest=whoami.tar cmd/whoami
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "checksum=$(sha256sum whoami.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          digest=$(tar -xOf whoami.tar index.json | jq -er '.manifests[0].digest')
+          echo "$IMAGE:$version and latest from $GITHUB_SHA → $digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whoami
+          path: whoami.tar
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  verify:
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: whoami
+      - name: Exercise the native image
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.build.outputs.version }}
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          echo "$CHECKSUM  whoami.tar" | sha256sum -c -
+          sudo apt-get update && sudo apt-get install -y skopeo
+          skopeo --override-os linux --override-arch "$ARCH" copy \
+            "oci-archive:whoami.tar:$VERSION" docker-daemon:whoami:trial
+          bash test/e2e/whoami-image.sh whoami:trial "$ARCH"
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build, verify]
+    environment: stable-release
+    concurrency: whoami-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: whoami
+      - name: Verify the tested archive and current main
+        env:
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "$CHECKSUM  whoami.tar" | sha256sum -c -
+          sudo apt-get update && sudo apt-get install -y skopeo
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: rstream
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Promote the tested archive and check both tags
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: .github/scripts/publish-docker-image.sh whoami.tar "$IMAGE" "$VERSION"
