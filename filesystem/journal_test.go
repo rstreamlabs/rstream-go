@@ -179,7 +179,10 @@ func TestExternalJournalRejectsInvalidState(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "public":
-				if err := os.Mkdir(private, 0o755); err != nil {
+				if err := os.Mkdir(private, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(private, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			case "unbound":

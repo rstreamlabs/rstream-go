@@ -172,6 +172,16 @@ func TestDecodeE2EIdentityRejectsUnknownFieldsAndTrailingData(t *testing.T) {
 	}
 }
 
+func writeGroupReadableFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoadE2EIdentityFileRejectsWeakPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows ACLs are not represented by POSIX mode bits")
@@ -185,9 +195,7 @@ func TestLoadE2EIdentityFileRejectsWeakPermissions(t *testing.T) {
 		t.Fatalf("EncodeE2EIdentityJSON() error = %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "identity.json")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeGroupReadableFile(t, path, data)
 	if _, err := LoadE2EIdentityFile(path); err == nil || !strings.Contains(err.Error(), "must not be readable") {
 		t.Fatalf("expected weak permissions error, got %v", err)
 	}
@@ -320,9 +328,7 @@ func TestLoadKnownServerKeysFileRejectsWeakPermissions(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "known_servers.json")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeGroupReadableFile(t, path, data)
 	if _, err := LoadKnownServerKeysFile(path); err == nil || !strings.Contains(err.Error(), "must not be readable by group or others") {
 		t.Fatalf("expected weak permissions error, got %v", err)
 	}
