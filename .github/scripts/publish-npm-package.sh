@@ -30,6 +30,7 @@ if [[ -n "$published_integrity" ]]; then
   fi
   echo "npm package ${package_name}@${version} already has the expected integrity"
 else
+  (cd "$source_directory/rstream-cli" && timeout 2m npm audit --omit=dev --audit-level=high)
   npm publish --access public "$archive"
 fi
 

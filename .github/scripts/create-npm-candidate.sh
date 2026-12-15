@@ -28,7 +28,8 @@ destination=$(cd "$destination" && pwd)
 (
   cd "$package_directory"
   npm version "$version" --no-git-tag-version --ignore-scripts
-  npm ci --ignore-scripts
+  timeout 5m npm ci --ignore-scripts --no-audit
+  timeout 2m npm audit --omit=dev --audit-level=high
   npm run prepack
   npm pack --ignore-scripts --pack-destination "$destination"
 )

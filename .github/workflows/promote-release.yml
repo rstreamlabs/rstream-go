@@ -503,7 +503,7 @@ jobs:
           if [[ "$current_version" != "$VERSION" ]]; then
             npm version "$VERSION" --no-git-tag-version --ignore-scripts
           fi
-          npm ci --ignore-scripts
+          timeout 5m npm ci --ignore-scripts --no-audit
           npm run prepack
           verification_directory=$(mktemp -d)
           npm pack --ignore-scripts --pack-destination "$verification_directory"
