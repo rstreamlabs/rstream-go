@@ -84,10 +84,13 @@ jobs:
             exit 1
           fi
           echo "VERSION=${VERSION#candidate-v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install dependencies
         shell: bash
         run: |
-          sudo apt update && sudo apt-get install -y \
+          ./.github/scripts/install-apt-packages.sh \
             coreutils         \
             dpkg              \
             gawk              \
@@ -100,9 +103,6 @@ jobs:
             tar               \
             wget              \
             zip
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Install NuGet packaging runtime
         run: ./.github/scripts/install-nuget.sh
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
