@@ -5,12 +5,14 @@
 package fileserver
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 )
 
 func TestCORSBrowser(t *testing.T) {
+	t.Run("stalled navigation", testCORSBrowserDeadline)
 	dashboard := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("<!doctype html><title>CORS test</title>"))
 	}))
@@ -52,5 +55,37 @@ func TestCORSBrowser(t *testing.T) {
 	data, err = os.ReadFile(filepath.Join(root, "uploaded.txt"))
 	if err != nil || string(data) != "browser upload" {
 		t.Fatal("browser upload was not saved")
+	}
+}
+
+func testCORSBrowserDeadline(t *testing.T) {
+	var requested atomic.Bool
+	release := make(chan struct{})
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested.Store(true)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer stalled.Close()
+	defer close(release)
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "node", "../test/e2e/files-cors-browser.mjs", stalled.URL, stalled.URL, stalled.URL)
+	output, err := command.CombinedOutput()
+	if err == nil || ctx.Err() != nil || !bytes.Contains(output, []byte("Page.navigate deadline exceeded")) {
+		t.Fatalf("expected a navigation deadline before the parent timeout, got %v: %s", err, output)
+	}
+	if !requested.Load() {
+		t.Fatal("browser did not reach the stalled page")
+	}
+	profiles, err := filepath.Glob(filepath.Join(dir, "rstream-cors-browser-*"))
+	if err != nil || len(profiles) != 0 {
+		t.Fatalf("browser profile cleanup: %v, remaining %v", err, profiles)
 	}
 }
