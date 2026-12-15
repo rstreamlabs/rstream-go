@@ -102,7 +102,11 @@ func dialH3(ctx context.Context, client *rstream.Client, publish bool, name, add
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("failed to dial tunnel: %w", err)
 	}
-	qconn, err := quic.DialEarly(ctx, packetConn, &raddr, h3TLSConfig(name), h3QUICConfig())
+	// Keep inner QUIC packets within the datagram tunnel's payload budget.
+	cfg := h3QUICConfig()
+	cfg.InitialPacketSize = 1200
+	cfg.DisablePathMTUDiscovery = true
+	qconn, err := quic.DialEarly(ctx, packetConn, &raddr, h3TLSConfig(name), cfg)
 	if err != nil {
 		_ = packetConn.Close()
 		return nil, "", nil, fmt.Errorf("failed to dial HTTP/3 over tunnel: %w", err)

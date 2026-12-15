@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -24,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -112,7 +114,14 @@ func run(ctx context.Context, client *rstream.Client, publish bool) error {
 	select {
 	case <-ctx.Done():
 		log.Println("Shutting down HTTP server...")
-		return server.Shutdown(context.Background())
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		// Shutdown closes any remaining HTTP/3 connections when its deadline expires.
+		if err := server.Shutdown(shutdown); !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		log.Println("Closed remaining HTTP/3 connections after the shutdown deadline")
+		return nil
 	case err := <-errCh:
 		return fmt.Errorf("http server error: %w", err)
 	}
@@ -125,15 +134,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigChan
-		log.Println("Received shutdown signal, exiting...")
-		cancel()
-	}()
+	defer client.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	if err := run(ctx, client, *publish); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("Server error: %v", err)
 	}

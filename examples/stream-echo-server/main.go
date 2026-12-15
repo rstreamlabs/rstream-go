@@ -11,12 +11,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"os"
 	"os/signal"
 	"syscall"
 
@@ -51,23 +51,24 @@ func run(ctx context.Context, client *rstream.Client, publish bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to create tunnel: %w", err)
 	}
+	defer tunnel.Close()
 	forwardingAddr, err := tunnel.ForwardingAddress()
 	if err != nil {
 		return fmt.Errorf("failed to get forwarding address: %w", err)
 	}
-	go func() {
-		<-ctx.Done()
-		tunnel.Close()
-	}()
 	listener, ok := tunnel.(net.Listener)
 	if !ok {
 		return fmt.Errorf("tunnel does not implement net.Listener")
 	}
 	fmt.Printf("Server listening on %s\n", forwardingAddr)
-	// Echo server
+	stopClose := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stopClose()
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, net.ErrClosed) {
+				return nil
+			}
 			return fmt.Errorf("listener accept error: %w", err)
 		}
 		go handleConnection(conn)
@@ -81,15 +82,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigChan
-		log.Println("Got signal, exiting...")
-		cancel()
-	}()
+	defer client.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	if err := run(ctx, client, *publish); err != nil {
 		log.Fatalf("Error: %v", err)
 	}
