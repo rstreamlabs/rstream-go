@@ -461,7 +461,10 @@ examples: $(EXAMPLES)
 TEST_ROLES := $(shell find test -mindepth 3 -maxdepth 3 -name '*.go' -print 2>/dev/null \
 	| awk -F/ '{print $$(NF-2)"/"$$(NF-1)}' | sort -u)
 TEST_OUT := $(OUT_DIR)/test
-TEST_GOOS := $(shell go env GOOS)
+TEST_GOOS := $(HOST_GOOS)
+ifneq ($(TEST_GOOS),linux)
+TEST_ROLES := $(filter-out performance/transport,$(TEST_ROLES))
+endif
 TEST_GOARCH := $(shell go env GOARCH)
 TEST_GOAMD64 := $(shell go env GOAMD64)
 TEST_COMMON_SOURCES := $(shell find . -maxdepth 1 -name '*.go' ! -name '*.pb.go' -print) $(shell find config internal pb webtty -name '*.go' 2>/dev/null)
