@@ -17,6 +17,13 @@ that same commit. The module tag does not trigger a second build.
 To rerun promotion, use the candidate run ID. For an npm-only recovery, select `npm_only` with that same candidate.
 The full promotion verifies the native package API downloads before publishing the npm wrapper. An npm-only recovery checks the public downloads selected by the installer against the retained native archives. An existing package version must match the retained archive.
 
+The npm candidate build and each new publication audit the CLI wrapper's
+locked runtime dependencies. A high or critical finding, an unavailable audit
+service or a timeout stops that step. Correct dependency findings in the npm
+source and rebuild the candidate if its contents change. When the registry
+already holds the exact archive, recovery verifies its integrity and resumes
+the source update without publishing again.
+
 MCP publication reads the version-specific Registry endpoint before and after publishing. An existing version must match the release manifest's server name, version and package descriptors.
 
 When a client changes the wire protocol in `pb/rstream.proto`, verify against the
