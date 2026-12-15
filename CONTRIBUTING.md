@@ -77,7 +77,7 @@ then run the owning suites, race checks and vet from the prepared source graph.
 
 ## Stable releases
 
-Follow [CLI release maintenance](.github/scripts/README.md) for candidate integrity, protocol compatibility, promotion and package-source configuration. A source check does not authorize publication.
+Follow [CLI release maintenance](.github/scripts/README.md) for candidate integrity, protocol compatibility, promotion and package-source configuration. The [whoami image](.github/scripts/README.md#publish-the-whoami-demo-image) has a separate workflow. A source check does not authorize publication.
 
 ## Style
 
