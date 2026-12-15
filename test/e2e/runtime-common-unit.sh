@@ -17,6 +17,14 @@ expect_equal() {
   PASS=$((PASS + 1))
 }
 
+for target in linux darwin windows; do
+  plan=$(GOOS=$target make -C "$ROOT" -Bn test-bins)
+  expected=0
+  if [[ $target == linux ]]; then expected=1; fi
+  expect_equal "$target transport probe" "$(grep -cF './test/performance/transport' <<<"$plan" || true)" "$expected"
+  expect_equal "$target HTTP server" "$(grep -cF './test/http/server' <<<"$plan" || true)" 1
+done
+
 unset RSTREAM_CONTROL_PLANE_HEADERS
 control_plane_curl_headers
 expect_equal "empty control-plane headers" "${#CONTROL_PLANE_CURL_ARGS[@]}" 0

@@ -65,6 +65,9 @@ make rstream
 make test-bins
 ```
 
+`make test-bins` builds the [transport probe](performance/001-transport-probes.md)
+only on Linux. The runtime clients and servers also build on macOS.
+
 Equivalent manual commands after [source preparation](../docs/001-building-from-source.md):
 
 ```sh
