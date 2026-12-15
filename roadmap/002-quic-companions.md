@@ -1,5 +1,13 @@
 # Upgrade the QUIC companion libraries together
 
-Upgrade QUIC, WebTransport and MASQUE as a compatible set once releases support the same HTTP/3 stream API. Verify proxy sessions, stream shutdown and cancellation, and interoperability with existing clients.
+The SDK and CLI use the versions in [go.mod](../go.mod). Review QUIC,
+WebTransport, MASQUE and CONNECT-IP as a set.
 
-Verify native datagram delivery under reordering separately using the [datagram tests](../test/performance/000-datagram-qualification.md).
+For QUIC 0.66, adapt the UDP proxy to the new capsule parser. Check that
+the MASQUE server flushes the HTTP/3 response before waiting for traffic.
+The CONNECT-UDP client needs the status before it can send a datagram.
+Exercise a real proxy exchange with `TestQUICTransportMASQUEProxyToQUICServer`.
+
+Verify stream shutdown, cancellation and interoperability with existing
+clients. Check native datagram delivery under reordering separately using
+the [datagram tests](../test/performance/000-datagram-qualification.md).
