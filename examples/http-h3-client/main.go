@@ -38,6 +38,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
+	defer client.Close()
 	// Create the HTTP client
 	httpClient := &http.Client{
 		Timeout:       5 * time.Second,
@@ -64,7 +65,7 @@ func main() {
 		url = rstream.StringPtr("https://" + name + "/")
 		// Dial the tunnel using rstream dialer (HTTP/3)
 		os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true")
-		httpClient.Transport = &http3.Transport{
+		transport := &http3.Transport{
 			QUICConfig: &quic.Config{
 				InitialPacketSize:       1200,
 				DisablePathMTUDiscovery: true,
@@ -91,6 +92,8 @@ func main() {
 				NextProtos:         []string{"h3"},
 			},
 		}
+		defer transport.Close()
+		httpClient.Transport = transport
 	}
 	// Make the HTTP request
 	resp, err := httpClient.Get(*url)

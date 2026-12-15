@@ -32,6 +32,7 @@ import (
 
 	connectip "github.com/quic-go/connect-ip-go"
 	"github.com/quic-go/masque-go"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/config"
@@ -61,33 +62,6 @@ func generateTLSConfig() (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{http3.NextProtoH3}}, nil
-}
-
-func createTunnel(ctx context.Context, client *rstream.Client, name string, publish bool) (rstream.Tunnel, error) {
-	ctrl, err := client.Connect(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	props := rstream.TunnelProperties{
-		Name:    rstream.StringPtr(name),
-		Type:    rstream.TunnelTypePtr(rstream.TunnelTypeDatagram),
-		Publish: rstream.BoolPtr(publish),
-	}
-	if publish {
-		props.Protocol = rstream.ProtocolPtr(rstream.ProtocolHTTP)
-		props.HTTPVersion = rstream.HTTPVersionPtr(rstream.HTTP3)
-	}
-	tunnel, err := ctrl.CreateTunnel(ctx, props)
-	if err != nil {
-		ctrl.Close()
-		return nil, err
-	}
-	go func() {
-		<-ctx.Done()
-		tunnel.Close()
-		ctrl.Close()
-	}()
-	return tunnel, nil
 }
 
 func connectUDPTemplate(host string) (*uritemplate.Template, error) {
@@ -203,10 +177,25 @@ func ipv4HeaderChecksum(header []byte) uint16 {
 }
 
 func run(ctx context.Context, client *rstream.Client, variant, name string, publish bool) error {
-	tunnel, err := createTunnel(ctx, client, name, publish)
+	ctrl, err := client.Connect(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer ctrl.Close()
+	props := rstream.TunnelProperties{
+		Name:    rstream.StringPtr(name),
+		Type:    rstream.TunnelTypePtr(rstream.TunnelTypeDatagram),
+		Publish: rstream.BoolPtr(publish),
+	}
+	if publish {
+		props.Protocol = rstream.ProtocolPtr(rstream.ProtocolHTTP)
+		props.HTTPVersion = rstream.HTTPVersionPtr(rstream.HTTP3)
+	}
+	tunnel, err := ctrl.CreateTunnel(ctx, props)
+	if err != nil {
+		return err
+	}
+	defer tunnel.Close()
 	forwarding, err := tunnel.ForwardingAddress()
 	if err != nil {
 		return err
@@ -231,14 +220,23 @@ func run(ctx context.Context, client *rstream.Client, variant, name string, publ
 	default:
 		return fmt.Errorf("invalid variant %q", variant)
 	}
-	server := &http3.Server{Handler: mux, TLSConfig: tlsCfg, EnableDatagrams: true}
+	server := &http3.Server{
+		Handler:         mux,
+		TLSConfig:       tlsCfg,
+		EnableDatagrams: true,
+		// The upstream QUIC connection runs inside a datagram tunnel.
+		QUICConfig: &quic.Config{
+			EnableDatagrams:         true,
+			InitialPacketSize:       1200,
+			DisablePathMTUDiscovery: true,
+		},
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.Serve(rstream.PacketConnFromPacketListener(packetListener)) }()
 	fmt.Printf("Server listening on %s\n", forwarding)
 	select {
 	case <-ctx.Done():
-		_ = server.Close()
-		return nil
+		return server.Close()
 	case err := <-errCh:
 		return err
 	}
@@ -253,6 +251,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("configuration error: %v", err)
 	}
+	defer client.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, client, *variant, *name, *publish); err != nil {

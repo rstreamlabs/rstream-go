@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -55,13 +56,20 @@ func generateTLSConfig() (*tls.Config, error) {
 	}, nil
 }
 
+func cleanClose(err error) bool {
+	var applicationError *quic.ApplicationError
+	return errors.As(err, &applicationError) && applicationError.ErrorCode == 0
+}
+
 func handleConnection(conn *quic.Conn) {
 	defer conn.CloseWithError(0, "server done")
 	go handleDatagrams(conn)
 	for {
 		stream, err := conn.AcceptStream(context.Background())
 		if err != nil {
-			log.Printf("Failed to accept stream: %v", err)
+			if !cleanClose(err) {
+				log.Printf("Failed to accept stream: %v", err)
+			}
 			return
 		}
 		go handleStream(conn, stream)
@@ -81,7 +89,7 @@ func handleStream(conn *quic.Conn, stream *quic.Stream) {
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
+			if err != io.EOF && !cleanClose(err) {
 				log.Printf("Read error from %s: %v", conn.RemoteAddr(), err)
 			}
 			return
@@ -93,7 +101,9 @@ func handleDatagrams(conn *quic.Conn) {
 	for {
 		payload, err := conn.ReceiveDatagram(context.Background())
 		if err != nil {
-			log.Printf("Datagram read error from %s: %v", conn.RemoteAddr(), err)
+			if !cleanClose(err) {
+				log.Printf("Datagram read error from %s: %v", conn.RemoteAddr(), err)
+			}
 			return
 		}
 		log.Printf("Received datagram %d bytes from %s: %s\n", len(payload), conn.RemoteAddr(), payload)
@@ -153,6 +163,9 @@ func run(ctx context.Context, client *rstream.Client, publish bool) error {
 	for {
 		conn, err := listener.Accept(ctx)
 		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				return nil
+			}
 			return fmt.Errorf("listener accept error: %w", err)
 		}
 		go handleConnection(conn)
@@ -166,15 +179,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Configuration error: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigChan
-		log.Println("Got signal, exiting...")
-		cancel()
-	}()
+	defer client.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	if err := run(ctx, client, *publish); err != nil {
 		log.Fatalf("Error: %v", err)
 	}

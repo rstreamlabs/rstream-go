@@ -550,3 +550,23 @@ test/
 | `--downstream` | `h1` | Downstream protocol to the published tunnel: `h1`, `h2`, or `h3` |
 | `--addr` | — | Published rstream forwarding address |
 | `--target` | — | TCP target host:port for the CONNECT tunnel |
+
+## Run the private example pairs
+
+On Linux or macOS, use Python 3 and a dedicated test context with permission to
+create and dial private bytestream and datagram tunnels. The examples use
+fixed tunnel names. Stop any previous instances before starting the suite.
+From the repository root, replace `example-tests` with that context's name.
+
+```sh
+make examples
+export RSTREAM_CONTEXT=example-tests
+RSTREAM_TUNNEL_TRANSPORT=quic python3 test/e2e/runtime_examples.py -v
+RSTREAM_TUNNEL_TRANSPORT=tls python3 test/e2e/runtime_examples.py -v
+```
+
+The five tests verify stream echo, QUIC streams and datagrams, HTTP/3,
+CONNECT-UDP against a loopback echo target and CONNECT-IP packet echo.
+Each test interrupts its server and requires a successful exit. The HTTP/3
+client accepts the private demo server's self-signed application certificate.
+The connection to the Engine still uses the context's certificate settings.
