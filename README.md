@@ -66,7 +66,7 @@ return server.Serve(listener)
 The published module includes a complete HTTP server. With a CLI context that permits HTTP publication, Go can fetch and run it directly.
 
 ```sh
-go run github.com/rstreamlabs/rstream-go/examples/http-h1-server@v1.38.1 --publish
+go run github.com/rstreamlabs/rstream-go/examples/http-h1-server@v1.40.0 --publish
 ```
 
 Open the printed HTTPS address to receive the machine hostname. Stop with Ctrl+C.

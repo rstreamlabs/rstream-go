@@ -50,7 +50,7 @@ application directory, initialize the module and add the SDK.
 
 ```sh
 go mod init example.com/rstream-hello
-go get github.com/rstreamlabs/rstream-go@v1.38.1
+go get github.com/rstreamlabs/rstream-go@v1.40.0
 ```
 
 The program publishes a disposable HTTP response. It uses the project or
