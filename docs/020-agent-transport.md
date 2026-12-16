@@ -128,9 +128,18 @@ transport:
       insecureSkipVerify: false
 ```
 
-Use `proxy.fromEnvironment: true` to resolve a proxy from process environment
-variables. Supported names include `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`
-and `NO_PROXY` in upper- or lowercase. An explicit proxy URL takes precedence.
+For Engine connections, `proxy.fromEnvironment: true` selects `HTTPS_PROXY`
+with `ALL_PROXY` as a fallback. Both honor `NO_PROXY` for the network
+destination. Lowercase names also work. An explicit proxy takes precedence
+even when the destination matches `NO_PROXY`. Setting only `HTTP_PROXY`
+does not select an Engine proxy.
+
+[WebSocket events](003-go-sdk.md#websocket-proxy-selection) also honor
+`HTTPS_PROXY` and `NO_PROXY` when the setting is omitted. Set
+`proxy.fromEnvironment: false` to disable that lookup.
+[Direct WebTTY connections](../webtty/README.md#websocket-routing) use the
+proxy variables for their own URL scheme.
+
 To configure an agent running as a service, set the variables in its process
 environment or use the YAML proxy settings.
 
@@ -242,7 +251,7 @@ Paths below are relative to `environments[].transport` or `contexts[].transport`
 | `proxy.socks5`                     | socks5/socks5h URL.                                      | Alternative to proxy.http; TCP CONNECT or QUIC UDP ASSOCIATE.                          |
 | `proxy.username`, `proxy.password` | Proxy credentials as strings.                            | For HTTP CONNECT and SOCKS5. QUIC MASQUE rejects static credentials.                                              |
 | `proxy.headers`                    | String map of HTTP proxy headers.                        | Merged by key for HTTP CONNECT. QUIC MASQUE rejects custom headers.                                         |
-| `proxy.fromEnvironment`            | Boolean enabling standard process proxy-variable lookup. | Opt-in; explicit proxy URL takes precedence.                                           |
+| `proxy.fromEnvironment`            | Boolean enabling standard process proxy-variable lookup. | Opt-in except for WebSocket events. Explicit proxy URLs take precedence.                                           |
 | `proxy.tls.caFile`                 | PEM CA bundle for an HTTPS/MASQUE proxy.                 | System roots; independent from Engine roots.                                           |
 | `proxy.tls.serverName`             | Proxy SNI/certificate verification name.                 | Proxy hostname when omitted.                                                           |
 | `proxy.tls.insecureSkipVerify`     | Boolean disabling proxy-hop verification.                | false; diagnostics only.                                                               |

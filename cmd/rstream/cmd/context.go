@@ -501,7 +501,7 @@ func addContextTransportFlags(cmd *cobra.Command) {
 	cmd.Flags().String("proxy-tls-ca-file", "", "PEM CA bundle used to verify HTTPS or MASQUE proxy TLS")
 	cmd.Flags().String("proxy-tls-server-name", "", "TLS server name used when verifying HTTPS or MASQUE proxy TLS")
 	cmd.Flags().Bool("proxy-tls-insecure-skip-verify", false, "skip HTTPS or MASQUE proxy TLS verification")
-	cmd.Flags().Bool("proxy-from-environment", false, "read HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, and NO_PROXY when no proxy is configured")
+	cmd.Flags().Bool("proxy-from-environment", false, "use HTTPS_PROXY with ALL_PROXY fallback and honor NO_PROXY for the Engine unless a proxy is set explicitly (WebSocket events honor HTTPS_PROXY and NO_PROXY by default)")
 }
 
 func transportFromFlags(cmd *cobra.Command) (*config.TransportConfig, error) {

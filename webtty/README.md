@@ -4,6 +4,19 @@ Use the [Go WebTTY guide](../docs/webtty/003-go-runtime.md) for commands,
 streaming sessions and managed execution. The package also implements the
 terminal payload and key-envelope formats below.
 
+## WebSocket routing
+
+A direct `ws://` URL uses `HTTP_PROXY`. A direct `wss://` URL uses
+`HTTPS_PROXY`. Both honor `NO_PROXY` for the URL host and port, independently
+of the Engine proxy settings. A custom `DialTLSContext` for `wss://` must
+return the final TLS stream after proxy negotiation and certificate verification.
+
+For `rstrm://`, `DialContext` receives the tunnel name and port. The Engine
+transport applies its [proxy policy](../docs/020-agent-transport.md#connect-through-a-proxy-or-a-private-ca)
+to the Engine address. For example, with `rstrm://shell` and an Engine at
+`engine.example.invalid:443`, an environment proxy exclusion applies to
+`engine.example.invalid`. Adding `shell` to `NO_PROXY` has no effect.
+
 ## Encryption formats
 
 The Go helpers implement two profiles. Select a profile when creating identities; an existing identity is not silently converted.
