@@ -212,6 +212,8 @@ jobs:
             printf 'Unformatted Go files:\n%s\n' "${unformatted}" >&2
             exit 1
           fi
+      - name: Test build paths with spaces
+        run: sh test/build-paths.sh
       - name: Check generated protobuf
         shell: bash
         run: |

@@ -13,8 +13,7 @@ executable first, for example `export RSTREAM_CHROME_BIN=/usr/bin/chromium`.
 
 ```bash
 make ice-patch
-export GOFLAGS="-modfile=$PWD/out/ice-patch/go.mod"
-go test -tags browser -count=1 -run '^TestCORSBrowser$' ./fileserver
+go test -modfile=out/ice-patch/go.mod -tags browser -count=1 -run '^TestCORSBrowser$' ./fileserver
 ```
 
 The test deliberately stalls one navigation and checks that the temporary

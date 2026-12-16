@@ -23,7 +23,6 @@ VERSION ?= $(if $(GIT_TAG),$(GIT_TAG),$(GIT_BRANCH))
 # Output directory
 OUT_DIR := out
 ICE_MODFILE := $(OUT_DIR)/ice-patch/go.mod
-ICE_GOFLAGS = $(filter-out -modfile=%,$(GOFLAGS)) -modfile=$(abspath $(ICE_MODFILE))
 
 .PHONY: ice-patch
 
@@ -61,8 +60,8 @@ AGENT := $(patsubst %-go,%,$(notdir $(GO_MODULE_BASE)))
 HOST_GOOS := $(shell go env GOOS)
 HOST_GOARCH := $(shell go env GOARCH)
 
-# Path to goimports
-GOIMPORTS ?= $(shell go env GOPATH)/bin/goimports
+# go install defaults to the first GOPATH entry when GOBIN is unset.
+GO_BIN = $(or $(shell go env GOBIN),$(shell go env GOPATH | cut -d: -f1)/bin)
 
 # All platforms
 ALL_PLATFORMS := $(foreach dist,$(shell go tool dist list),\
@@ -501,14 +500,14 @@ clean:
 
 tests: ice-patch
 	@echo "==> Running tests..."
-	GOFLAGS="$(ICE_GOFLAGS)" go test -v ./...
+	go test -modfile="$(ICE_MODFILE)" -v ./...
 	@echo "==> All tests passed"
 
 .PHONY: fips-test
 
 fips-test: ice-patch
 	@echo "==> Running FIPS profile tests with $(FIPS_GO_MODULE)..."
-	GOFIPS140=$(FIPS_GO_MODULE) GODEBUG=fips140=only GOFLAGS="$(ICE_GOFLAGS)" go test -tags=$(FIPS_BUILD_TAG) -run 'Test(CurrentFIPS|FIPSProfile|.*FIPSCompatible)' ./...
+	GOFIPS140=$(FIPS_GO_MODULE) GODEBUG=fips140=only go test -modfile="$(ICE_MODFILE)" -tags=$(FIPS_BUILD_TAG) -run 'Test(CurrentFIPS|FIPSProfile|.*FIPSCompatible)' ./...
 	@echo "==> FIPS profile tests passed"
 
 .PHONY: fips-build
@@ -542,13 +541,13 @@ $(FIPS_ARM64_BINARY): $(call sources,cmd,rstream) | ice-patch
 	@go version -m $@ | awk '$$1 == "dep" && $$2 == "github.com/quic-go/quic-go" && $$3 == "$(FIPS_QUIC_MODULE)" { found=1 } END { exit !found }'
 	@go version -m $@ | awk '$$1 == "dep" && $$2 == "github.com/quic-go/webtransport-go" && $$3 == "$(FIPS_WEBTRANSPORT_MODULE)" { found=1 } END { exit !found }'
 
-$(GOIMPORTS):
-	@go install golang.org/x/tools/cmd/goimports@latest
-
 .PHONY: format
 
-format: $(GOIMPORTS)
-	@find . -type f -name '*.go' ! -name '*.pb.go' -print0 | xargs -0 $(GOIMPORTS) -w
+format:
+ifndef GOIMPORTS
+	@test -x "$(GO_BIN)/goimports" || go install golang.org/x/tools/cmd/goimports@v0.54.0
+endif
+	@find . -path './out' -prune -o -type f -name '*.go' ! -name '*.pb.go' -exec "$(or $(GOIMPORTS),$(GO_BIN)/goimports)" -w {} +
 
 .SECONDARY: $(call sources_proto)
 

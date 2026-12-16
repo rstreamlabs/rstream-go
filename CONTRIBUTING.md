@@ -14,14 +14,19 @@ Start with [Build from source](docs/001-building-from-source.md) for the require
 
 ```bash
 make ice-patch
-export GOFLAGS="-modfile=$PWD/out/ice-patch/go.mod"
-go test ./...
-go test -race ./...
-go vet ./...
+go test -modfile=out/ice-patch/go.mod ./...
+go test -modfile=out/ice-patch/go.mod -race ./...
+go vet -modfile=out/ice-patch/go.mod ./...
 ```
 
 The [verified ICE build procedure](tools/icepatch/README.md) explains the
 preparation step and how consuming applications select the patched source.
+
+From the repository root, run `make format` to format Go sources. It skips
+`out/` and generated `*.pb.go` files. The first run installs `goimports` in
+the Go binary directory if missing. To use an existing executable elsewhere,
+run `make format GOIMPORTS="/path/to/goimports"`. Review the changes with
+`git diff`.
 
 If a change affects examples, documentation, or generated output, update the corresponding files in the same pull request.
 
