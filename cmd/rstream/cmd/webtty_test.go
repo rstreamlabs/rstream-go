@@ -4880,6 +4880,45 @@ func testWebTTYServerCertificateFiles(t *testing.T) (string, string) {
 	return certPath, keyPath
 }
 
+func webTTYExternalPipeTarget() []string {
+	return []string{
+		"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		"$value = [Console]::ReadLine(); [Console]::Out.Write($value); [Console]::Error.Write('stderr-' + $value)",
+	}
+}
+
+func webTTYExternalPythonPipe(ctx context.Context, timeoutSeconds int, target []string) *exec.Cmd {
+	script := "" +
+		"import subprocess, sys\n" +
+		"def emit(stream, data):\n" +
+		" stream.buffer.write(data if isinstance(data, bytes) else data.encode()) if data else None\n" +
+		"try:\n" +
+		" p = subprocess.run(sys.argv[2:], input='external-pipe\\n', text=True, capture_output=True, timeout=int(sys.argv[1]))\n" +
+		" sys.stdout.write(p.stdout); sys.stderr.write(p.stderr); sys.exit(p.returncode)\n" +
+		"except subprocess.TimeoutExpired as e:\n" +
+		" emit(sys.stdout, e.stdout); emit(sys.stderr, e.stderr); sys.exit(124)\n"
+	return exec.CommandContext(ctx, "python", append([]string{"-c", script, fmt.Sprint(timeoutSeconds)}, target...)...)
+}
+
+// Check the same native pipe before timing the WebTTY sessions on a fresh Windows runner.
+func checkWebTTYExternalPipeTools(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	command := webTTYExternalPythonPipe(ctx, 25, webTTYExternalPipeTarget())
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	started := time.Now()
+	if err := command.Run(); err != nil {
+		t.Fatalf("Python to PowerShell baseline failed after %v: %v, stderr = %q", time.Since(started), err, stderr.String())
+	}
+	if stdout.String() != "external-pipe" || stderr.String() != "stderr-external-pipe" {
+		t.Fatalf("native pipe baseline stdout = %q, stderr = %q", stdout.String(), stderr.String())
+	}
+	t.Logf("Python to PowerShell baseline took %v", time.Since(started))
+}
+
 func TestRunWebTTYClientCaptureExternalPipeHelper(t *testing.T) {
 	if os.Getenv("RSTREAM_CMD_WEBTTY_EXTERNAL_PIPE_HELPER") != "1" {
 		return
@@ -4902,15 +4941,12 @@ func TestRunWebTTYClientCaptureExternalPipeHelper(t *testing.T) {
 	}
 	deadline := 2 * time.Second
 	result, err := runWebTTYClientCapture(t.Context(), &webtty.ClientConfig{
-		URL:         clientURL,
-		Transport:   transport,
-		DialContext: dialContext,
-		Interactive: false,
-		Stdin:       os.Stdin,
-		CmdArgs: []string{
-			"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-			"$value = [Console]::ReadLine(); [Console]::Out.Write($value); [Console]::Error.Write('stderr-' + $value)",
-		},
+		URL:          clientURL,
+		Transport:    transport,
+		DialContext:  dialContext,
+		Interactive:  false,
+		Stdin:        os.Stdin,
+		CmdArgs:      webTTYExternalPipeTarget(),
 		OpenDeadline: &deadline,
 		Logger:       logger,
 	})
@@ -4930,6 +4966,7 @@ func TestRunWebTTYClientCaptureForwardsExternalProcessPipe(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows anonymous pipe lifecycle")
 	}
+	checkWebTTYExternalPipeTools(t)
 	zero := time.Duration(0)
 	allowUnauthenticated := true
 	previousChannel := rstream.Channel
@@ -4963,16 +5000,7 @@ func TestRunWebTTYClientCaptureForwardsExternalProcessPipe(t *testing.T) {
 			arguments := []string{"-test.run=^TestRunWebTTYClientCaptureExternalPipeHelper$", "-test.v"}
 			command := exec.CommandContext(ctx, os.Args[0], arguments...)
 			if test.pythonPipe {
-				script := "" +
-					"import subprocess, sys\n" +
-					"def emit(stream, data):\n" +
-					" stream.buffer.write(data if isinstance(data, bytes) else data.encode()) if data else None\n" +
-					"try:\n" +
-					" p = subprocess.run([sys.argv[1], *sys.argv[2:]], input='external-pipe\\n', text=True, capture_output=True, timeout=6)\n" +
-					" sys.stdout.write(p.stdout); sys.stderr.write(p.stderr); sys.exit(p.returncode)\n" +
-					"except subprocess.TimeoutExpired as e:\n" +
-					" emit(sys.stdout, e.stdout); emit(sys.stderr, e.stderr); sys.exit(124)\n"
-				command = exec.CommandContext(ctx, "python", append([]string{"-c", script, os.Args[0]}, arguments...)...)
+				command = webTTYExternalPythonPipe(ctx, 6, append([]string{os.Args[0]}, arguments...))
 			}
 			command.Env = append(os.Environ(),
 				"RSTREAM_CMD_WEBTTY_EXTERNAL_PIPE_HELPER=1",

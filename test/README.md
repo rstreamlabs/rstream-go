@@ -354,7 +354,19 @@ managed sessions, and concurrent lightweight `/api/tunnels` resolution.
 
 The runtime scripts resolve the CLI in this order: `RSTREAM_BIN`, a built repository binary under `out/cmd/rstream`, then `rstream` from `PATH`. Set `RSTREAM_BIN` when you need to test a specific binary.
 
-Run the Windows WebTTY runtime suite from a Windows host or VM:
+The Windows race job first checks the external pipe with Python and
+`powershell.exe` directly. Run the same test from the repository root with
+the verified ICE patch, Python on `PATH` and a race-enabled Go toolchain.
+
+```powershell
+go test -modfile=out/ice-patch/go.mod -race -v -count=1 -run '^TestRunWebTTYClientCaptureForwardsExternalProcessPipe$' ./cmd/rstream/cmd
+```
+
+Check the baseline duration and both output streams. A baseline failure
+occurs before opening a session. The four WebTTY cases keep separate
+eight-second limits, including a six-second child limit for Python pipes.
+
+Run the full Windows WebTTY runtime suite from a Windows host or VM.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
