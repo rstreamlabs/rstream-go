@@ -2,6 +2,21 @@
 
 CLI releases are built as immutable candidates and promoted separately after approval. Build workflows must not publish stable packages as a side effect of an ordinary source check.
 
+## Test release archives locally
+
+From the repository root, with Bash, tar and shasum on `PATH`, run
+
+```sh
+test/release-candidate-isolation.sh
+test/release-candidate.sh
+```
+
+The first test forces a failure and checks that existing builds survive.
+The second creates CLI and FIPS fixtures in a temporary directory, restores
+them and checks their contents. It also rejects a checksum for a different
+archive. On macOS, it checks that the archive excludes local file metadata.
+Both commands should exit successfully without publishing anything.
+
 ## Stable promotion
 
 [Build release candidates](../workflows/cross-compile.yml) creates the artifacts

@@ -246,7 +246,7 @@ zippath="$$$$(realpath $$$$releasedir)"; \
 dstdir="$$$$(dirname $$$$zippath)"; \
 (cd "$$$$releasedir"; zip -r "$$$$(dirname $$$$zippath)/$$$$(basename $$@)" .) ;; \
 *.tar.gz|*.tgz) \
-tar -czf $$@ -C "$$$$releasedir" . ;; \
+COPYFILE_DISABLE=1 tar -czf $$@ -C "$$$$releasedir" . ;; \
 *) \
 echo "Error: Unknown file format for $$@" >&2 ;\
 exit 1 ;; \
