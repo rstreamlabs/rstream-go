@@ -22,6 +22,7 @@ import (
 	"github.com/quic-go/webtransport-go"
 
 	rstream "github.com/rstreamlabs/rstream-go"
+	"github.com/rstreamlabs/rstream-go/internal/wsdial"
 	"github.com/rstreamlabs/rstream-go/webtty/pb"
 )
 
@@ -330,6 +331,38 @@ func OpenClientSession(ctx context.Context, cfg *SessionConfig) (*ClientSession,
 	return session, nil
 }
 
+func webSocketTransport(cfg *SessionConfig, endpoint *clientEndpoint) (wsdial.Connect, error) {
+	if endpoint.RequiresCustomDial {
+		if cfg.DialContext == nil {
+			return nil, fmt.Errorf("websocket url scheme %q requires a custom dialer", "rstrm")
+		}
+		return cfg.DialContext, nil
+	}
+	secure := strings.HasPrefix(endpoint.URL, "wss://")
+	if secure && cfg.DialTLSContext != nil {
+		return cfg.DialTLSContext, nil
+	}
+	// An external URL has its own HTTP(S) policy, independent of Engine credentials.
+	return func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+		proxyHTTP, proxySOCKS5, err := wsdial.Environment(addr, secure)
+		if err != nil {
+			return nil, err
+		}
+		transport := &rstream.Transport{ProxyHTTP: proxyHTTP, ProxySOCKS5: proxySOCKS5}
+		var tlsCfg *tls.Config
+		if secure {
+			tlsCfg = cloneTLSConfig(cfg.TLSConfig)
+			if tlsCfg == nil {
+				tlsCfg = &tls.Config{}
+			}
+			if tlsCfg.ServerName == "" {
+				tlsCfg.ServerName = endpointTLSServerName(addr)
+			}
+		}
+		return transport.Dial(ctx, addr, tlsCfg)
+	}, nil
+}
+
 func dialWebTTYMessageConn(ctx context.Context, cfg *SessionConfig, endpoint *clientEndpoint) (messageConn, error) {
 	if endpoint.Transport == WebTTYTransportPlain {
 		return dialPlainWebTTYMessageConn(ctx, cfg, endpoint)
@@ -337,28 +370,17 @@ func dialWebTTYMessageConn(ctx context.Context, cfg *SessionConfig, endpoint *cl
 	if endpoint.Transport == WebTTYTransportWebTransport {
 		return dialWebTransportWebTTYMessageConn(ctx, cfg, endpoint)
 	}
-	dialer := &websocket.Dialer{
-		ReadBufferSize:    *cfg.ReadBufferSize,
-		WriteBufferSize:   *cfg.WriteBufferSize,
-		HandshakeTimeout:  10 * time.Second,
-		EnableCompression: false,
-		Proxy:             http.ProxyFromEnvironment,
-		TLSClientConfig:   cloneTLSConfig(cfg.TLSConfig),
+	connect, err := webSocketTransport(cfg, endpoint)
+	if err != nil {
+		return nil, err
 	}
-	if endpoint.RequiresCustomDial {
-		if cfg.DialContext == nil {
-			return nil, fmt.Errorf("websocket url scheme %q requires a custom dialer", "rstrm")
-		}
-		dialer.NetDialContext = cfg.DialContext
-	}
-	if cfg.DialTLSContext != nil {
-		dialer.NetDialTLSContext = cfg.DialTLSContext
-	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	header := http.Header{}
 	if cfg.AuthToken != nil && strings.TrimSpace(*cfg.AuthToken) != "" {
 		header.Set("Authorization", "Bearer "+strings.TrimSpace(*cfg.AuthToken))
 	}
-	conn, resp, err := dialer.DialContext(ctx, endpoint.URL, header)
+	conn, resp, err := wsdial.Dial(ctx, endpoint.URL, header, connect, *cfg.ReadBufferSize, *cfg.WriteBufferSize)
 	if err != nil {
 		if resp != nil {
 			statusCode := resp.StatusCode
