@@ -71,7 +71,7 @@ for arch in x86_64 arm64; do
     shasum -a 256 BUILD-INFO.txt FIPS-140-3-PROFILE.md LICENSE rstream \
       >SHA256SUMS
   )
-  tar -czf "${destination}/${archive_name}" -C "$work_directory" "$package_name"
+  COPYFILE_DISABLE=1 tar -czf "${destination}/${archive_name}" -C "$work_directory" "$package_name"
   (
     cd "$destination"
     shasum -a 256 "$archive_name" >"${archive_name}.sha256"

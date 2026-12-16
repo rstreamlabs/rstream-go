@@ -248,6 +248,8 @@ jobs:
         run: ./test/release-draft-lookup.sh
       - name: Test release candidate run validation
         run: ./test/release-candidate-run-validation.sh
+      - name: Test release candidate isolation on failure
+        run: ./test/release-candidate-isolation.sh
       - name: Test release candidate round trip
         run: ./test/release-candidate.sh
       - name: Test Docker release publication

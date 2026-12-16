@@ -31,5 +31,5 @@ fi
     | xargs -0 shasum -a 256
 ) >"$manifest"
 
-tar -czf "$archive" -C "$(dirname "$release_root")" "$version"
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$(dirname "$release_root")" "$version"
 shasum -a 256 "$archive" >"${archive}.sha256"
