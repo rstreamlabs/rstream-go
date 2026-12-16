@@ -6,12 +6,13 @@ package rtc
 
 import (
 	"context"
-	"github.com/pion/webrtc/v4"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/pion/webrtc/v4"
 )
 
 func TestFIPSProfileRejectsFilesystemSignalingBeforeICE(t *testing.T) {

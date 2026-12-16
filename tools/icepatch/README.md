@@ -18,7 +18,7 @@ FIPS artifacts, test binaries and `make tests`. For individual Go commands:
 
 ```sh
 make ice-patch
-GOFLAGS="-modfile=$PWD/out/ice-patch/go.mod" go test -race ./...
+go test -modfile=out/ice-patch/go.mod -race ./...
 go build -modfile=out/ice-patch/go.mod ./cmd/rstream
 ```
 
@@ -38,7 +38,7 @@ the application. Git and Go are required on the build host.
 
 ```sh
 go run "$RSTREAM_GO_SOURCE/tools/icepatch/main.go"
-GOFLAGS="-modfile=$PWD/out/ice-patch/go.mod" go test -race ./...
+go test -modfile=out/ice-patch/go.mod -race ./...
 go build -modfile=out/ice-patch/go.mod ./cmd/application
 ```
 
