@@ -42,8 +42,15 @@ The last known rows are marked `Stale` during a reconnect. A fresh snapshot
 replaces them, including when policy hides the IDs. Pass `Clients`, `Tunnels`
 or both in `WatchInventoryOptions`. With neither filter set, both are included.
 
-The call runs until its context is canceled, the client closes or the handler
-returns an error. For individual events, use `WatchSSE` or `WatchWS` and
+When Engine shuts down gracefully, the SDK reconnects the SSE watch over
+HTTP/3. If the connection goes silent, the SDK can take longer to detect the
+interruption. A successful request from another client only confirms that
+new requests work. Wait for a fresh snapshot on the original watch before
+using its rows again.
+
+Cancel the context, close the client or return an error from the handler to
+stop the watch. A permission denial also stops it. Check the returned error.
+For individual events, use `WatchSSE` or `WatchWS` and
 `Event.InventoryChange()`. See the [online tunnel example](../examples/api-watch-tunnels).
 
 ## Request TURN credentials in Go

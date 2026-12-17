@@ -15,16 +15,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
 func serveAPIHTTP3(t *testing.T, addr string, cfg *tls.Config, handler http.Handler) {
 	t.Helper()
+	serveAPIHTTP3Server(t, addr, &http3.Server{TLSConfig: cfg.Clone(), Handler: handler})
+}
+
+func serveAPIHTTP3Server(t *testing.T, addr string, server *http3.Server) {
+	t.Helper()
 	packet, err := net.ListenPacket("udp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http3.Server{TLSConfig: cfg.Clone(), Handler: handler}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(packet) }()
 	t.Cleanup(func() {
@@ -36,6 +41,79 @@ func serveAPIHTTP3(t *testing.T, addr string, cfg *tls.Config, handler http.Hand
 			t.Error("HTTP/3 server did not stop")
 		}
 	})
+}
+
+func TestWatchInventoryHTTP3PeerClose(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		code  http3.ErrCode
+		retry bool
+	}{
+		{"engine shutdown", 0, true},
+		{"HTTP3 shutdown", http3.ErrCodeNoError, true},
+		{"protocol error", http3.ErrCodeGeneralProtocolError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDiscoveryFixture(t, nil, true, false)
+			f.client.MTLSAPIURL = f.dedicated.URL + "/api"
+			f.client.Transport = &QUICTransport{}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var first atomic.Pointer[quic.Conn]
+			var calls atomic.Int32
+			serveAPIHTTP3Server(t, f.dedicated.Listener.Addr().String(), &http3.Server{
+				TLSConfig: f.dedicated.TLS.Clone(),
+				ConnContext: func(ctx context.Context, c *quic.Conn) context.Context {
+					first.CompareAndSwap(nil, c)
+					return ctx
+				},
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					payload := `{"type":"state.initial","object":{"tunnels":[]}}`
+					if calls.Add(1) == 1 {
+						payload = `{"type":"state.initial","object":{"tunnels":[{"id":"old"}]}}`
+					}
+					if _, err := io.WriteString(w, "data: "+payload+"\n\n"); err != nil {
+						t.Error(err)
+						return
+					}
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+					case <-ctx.Done():
+					}
+				}),
+			})
+			var views []InventorySnapshot
+			stop := errors.New("done")
+			err := f.client.WatchInventory(ctx, WatchInventoryOptions{Tunnels: &ListTunnelsFilters{}}, func(s InventorySnapshot) error {
+				views = append(views, s)
+				if len(views) == 1 {
+					return first.Load().CloseWithError(quic.ApplicationErrorCode(tc.code), "")
+				}
+				if !s.Stale {
+					return stop
+				}
+				return nil
+			})
+			if !tc.retry {
+				if !errors.Is(err, &http3.Error{Remote: true, ErrorCode: tc.code}) || calls.Load() != 1 || len(views) != 1 {
+					t.Fatalf("err=%v calls=%d snapshots=%d", err, calls.Load(), len(views))
+				}
+				return
+			}
+			if !errors.Is(err, stop) || calls.Load() != 2 || len(views) != 3 {
+				t.Fatalf("err=%v calls=%d snapshots=%d", err, calls.Load(), len(views))
+			}
+			if views[0].Stale || !views[1].Stale || views[2].Stale || len(views[2].Tunnels) != 0 {
+				t.Fatalf("unexpected snapshot order: %#v", views)
+			}
+			if len(views[1].Tunnels) != 1 || views[1].Tunnels[0].ID == nil || *views[1].Tunnels[0].ID != "old" {
+				t.Fatalf("unexpected inventory across restart: %#v", views)
+			}
+		})
+	}
 }
 
 func TestMTLSAPIHTTP3DiscoveryInventoryAndSSE(t *testing.T) {
