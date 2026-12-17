@@ -25,6 +25,11 @@ git rev-parse HEAD
 go version
 ```
 
+Make uses the module tag `vX.Y.Z` on the checked-out commit for a stable
+build. A candidate tag alone leaves a local build on the development
+channel. If both tags point to the same commit, Make uses `X.Y.Z`.
+The release workflow supplies its channel and version explicitly.
+
 ## Build on Linux or macOS
 
 From the checkout root, build the CLI.
