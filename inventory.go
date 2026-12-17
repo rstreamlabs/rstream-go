@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/quic-go/quic-go/http3"
 )
 
 // InventorySnapshot contains the complete selected rows. Stale is true while
@@ -270,6 +271,12 @@ func retryInventoryWatch(ctx context.Context, err error) bool {
 	}
 	if !retryableAPITransportError(ctx, 0, err) {
 		return false
+	}
+	var h3 *http3.Error
+	if errors.As(err, &h3) {
+		// Engine closes QUIC with application code zero after draining.
+		// An HTTP/3 peer can also signal a graceful close with H3_NO_ERROR.
+		return h3.Remote && (h3.ErrorCode == 0 || h3.ErrorCode == http3.ErrCodeNoError)
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errWatchTimeout)
