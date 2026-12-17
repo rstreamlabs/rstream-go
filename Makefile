@@ -13,8 +13,9 @@ BINARIES := $(shell find cmd -mindepth 1 -maxdepth 1 -type d -exec basename {} \
 # Examples
 EXAMPLES := $(shell find examples -mindepth 2 -maxdepth 2 -name '*.go' -print 2>/dev/null | awk -F/ '{print $$(NF-1)}' | sort -u)
 
-# Detect git tag and branch
-GIT_TAG := $(shell git describe --tags --exact-match 2>/dev/null | sed 's/^v//')
+# A promoted commit can carry both candidate-vX.Y.Z and vX.Y.Z.
+GIT_TAG := $(shell git tag --points-at HEAD --list 'v[0-9]*' --sort=-version:refname 2>/dev/null | \
+	sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$$/\1/p' | head -n 1)
 GIT_BRANCH := $(shell git symbolic-ref --quiet --short HEAD 2>/dev/null || printf dev)
 GIT_COMMIT := $(shell git rev-parse --verify HEAD 2>/dev/null || printf unknown)
 CHANNEL ?= $(if $(GIT_TAG),stable,dev)
