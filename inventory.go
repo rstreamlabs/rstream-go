@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/url"
 	"slices"
 	"time"
 
@@ -174,7 +175,7 @@ func (c *Client) WatchInventory(ctx context.Context, options WatchInventoryOptio
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
-		if err != nil && !retryInventoryWatch(ctx, err) {
+		if err != nil && !retryInventoryWatch(ctx, err, state.Stale) {
 			return err
 		}
 		if ready {
@@ -245,7 +246,7 @@ func (s InventorySnapshot) clone() InventorySnapshot {
 	return result
 }
 
-func retryInventoryWatch(ctx context.Context, err error) bool {
+func retryInventoryWatch(ctx context.Context, err error, reconnecting bool) bool {
 	var status *APIError
 	if errors.As(err, &status) {
 		switch status.StatusCode {
@@ -266,8 +267,14 @@ func retryInventoryWatch(ctx context.Context, err error) bool {
 	}
 	var alert tls.AlertError
 	var op *net.OpError
-	if errors.As(err, &alert) || (errors.As(err, &op) && op.Op == "remote error") {
+	if errors.As(err, &alert) {
 		return false
+	}
+	if errors.As(err, &op) && op.Op == "remote error" {
+		// During maintenance a previously available route can return internal_error.
+		// TLS over TCP wraps an unexported alert in net.OpError.
+		const internalError tls.AlertError = 80
+		return reconnecting && op.Err != nil && op.Err.Error() == internalError.Error()
 	}
 	if !retryableAPITransportError(ctx, 0, err) {
 		return false
@@ -277,6 +284,11 @@ func retryInventoryWatch(ctx context.Context, err error) bool {
 		// Engine closes QUIC with application code zero after draining.
 		// An HTTP/3 peer can also signal a graceful close with H3_NO_ERROR.
 		return h3.Remote && (h3.ErrorCode == 0 || h3.ErrorCode == http3.ErrCodeNoError)
+	}
+	// url.Error implements net.Error even when a verification callback rejected the peer.
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errWatchTimeout)
