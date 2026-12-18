@@ -48,8 +48,14 @@ interruption. A successful request from another client only confirms that
 new requests work. Wait for a fresh snapshot on the original watch before
 using its rows again.
 
+During maintenance the server can send the TLS `internal_error` alert
+while a route is unavailable. After the first snapshot, SSE and WebSocket
+watches retry this alert over TCP with backoff. The last snapshot stays
+stale until the server sends a new one. An initial handshake rejection,
+a failed certificate check or an HTTP permission denial stops the watch.
+
 Cancel the context, close the client or return an error from the handler to
-stop the watch. A permission denial also stops it. Check the returned error.
+stop the watch. Check the returned error.
 For individual events, use `WatchSSE` or `WatchWS` and
 `Event.InventoryChange()`. See the [online tunnel example](../examples/api-watch-tunnels).
 
