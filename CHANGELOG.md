@@ -2,24 +2,30 @@
 
 ## [1.40.1](https://github.com/rstreamlabs/rstream-go/compare/v1.40.0...v1.40.1) (2026-12-19)
 
+### WebSocket connections
 
-### Bug Fixes
+* WebTTY now opens the requested tunnel through the Engine proxy. `Client.WatchWS` and `rstream events` negotiate the proxy connection once, even when both an Engine proxy and `HTTPS_PROXY` are configured. ([ea4e2d6](https://github.com/rstreamlabs/rstream-go/commit/ea4e2d6afc069ed68ca3b5b32234a35551bbd677))
 
-* **api:** reconnect inventory watches after graceful HTTP/3 shutdown ([87335ad](https://github.com/rstreamlabs/rstream-go/commit/87335adc595ef130bf40f283f386eccca3818a1f))
-* **build:** keep the Linux transport probe out of other runtime builds ([d5b86ae](https://github.com/rstreamlabs/rstream-go/commit/d5b86ae3a46f79b7c453a29544e561ce848c6cd0))
-* **build:** support spaces in checkout and Go tool paths ([0c8721a](https://github.com/rstreamlabs/rstream-go/commit/0c8721ab5935c15a30e7c667d5d6f4442754d293))
-* **build:** support spaces in checkout and Go tool paths ([645394a](https://github.com/rstreamlabs/rstream-go/commit/645394a9d901d6df2426e978f34f486399e660ff))
-* **build:** use the Go module tag for local release builds ([8c4887d](https://github.com/rstreamlabs/rstream-go/commit/8c4887d7b2a8b0e1fc67a24d504f1ec77c1f60ed))
-* **examples:** build the Docker demo from the bundled whoami server ([505e4c4](https://github.com/rstreamlabs/rstream-go/commit/505e4c4c55337c59aeb67918a790abcac75565e3))
-* **examples:** close private servers cleanly and fit MASQUE datagrams to the tunnel ([be06d26](https://github.com/rstreamlabs/rstream-go/commit/be06d268cbc95a60a03f59a223b3839fcceaf4f5))
-* **examples:** close private servers cleanly and size MASQUE packets for the tunnel ([3744b46](https://github.com/rstreamlabs/rstream-go/commit/3744b46ce675646a4926ffa7047081cf16105204))
-* **go:** reconnect inventory watches after a transient TLS alert ([5f359d3](https://github.com/rstreamlabs/rstream-go/commit/5f359d3df6486d061cc9003191845557f8e3ac59))
-* **go:** reconnect inventory watches after a transient TLS alert ([d0de65a](https://github.com/rstreamlabs/rstream-go/commit/d0de65aaf9182a0827f929f01b5ef2da915cd88e))
-* **release:** isolate candidate tests and omit macOS archive metadata ([7ba1872](https://github.com/rstreamlabs/rstream-go/commit/7ba1872d0146a6c8d465e1b651a16da1d7df6f32))
-* **release:** isolate candidate tests and omit macOS archive metadata ([668cca9](https://github.com/rstreamlabs/rstream-go/commit/668cca98878540af5b19a8c6db394bfe93281176))
-* retry timed-out API reads on a fresh HTTP/3 connection ([4144112](https://github.com/rstreamlabs/rstream-go/commit/41441124df5b5880903aa82718003414245fa235))
-* **transport:** negotiate WebSocket proxies once for WebTTY and WatchWS ([2ee1e9b](https://github.com/rstreamlabs/rstream-go/commit/2ee1e9b89f5bbcefc9db02fd65adb7e0e90e551c))
-* **transport:** negotiate WebSocket proxies once for WebTTY and WatchWS ([ea4e2d6](https://github.com/rstreamlabs/rstream-go/commit/ea4e2d6afc069ed68ca3b5b32234a35551bbd677))
+### Inventory watches
+
+* After a connection drops during maintenance, an established watch retries a temporary TLS internal error. The last snapshot stays stale until a new snapshot arrives. ([d0de65a](https://github.com/rstreamlabs/rstream-go/commit/d0de65aaf9182a0827f929f01b5ef2da915cd88e))
+
+### HTTP/3
+
+* An inventory watch over HTTP/3 now reconnects when the server closes the connection gracefully. The SDK marks the last snapshot stale until the new one arrives. ([87335ad](https://github.com/rstreamlabs/rstream-go/commit/87335adc595ef130bf40f283f386eccca3818a1f))
+* If an inventory read times out, the SDK retries once on a fresh connection within the original deadline. Open event streams can stay on the original connection. ([4144112](https://github.com/rstreamlabs/rstream-go/commit/41441124df5b5880903aa82718003414245fa235))
+
+### Examples
+
+* The Docker and YAML examples use the public `rstream/whoami:1.0.0` image. ([ffec641](https://github.com/rstreamlabs/rstream-go/commit/ffec6411eb56c872019a86a8befaeef9ad5ac848))
+* The private examples close their servers on shutdown. The MASQUE examples size datagrams to fit the tunnel. ([be06d26](https://github.com/rstreamlabs/rstream-go/commit/be06d268cbc95a60a03f59a223b3839fcceaf4f5))
+
+### Builds
+
+* When a candidate and a Go module tag point to the same commit, Make now uses the module version for local builds. ([8c4887d](https://github.com/rstreamlabs/rstream-go/commit/8c4887d7b2a8b0e1fc67a24d504f1ec77c1f60ed))
+* Tests and formatting now work when the checkout or Go installation path contains spaces. ([645394a](https://github.com/rstreamlabs/rstream-go/commit/645394a9d901d6df2426e978f34f486399e660ff))
+* Builds on other platforms skip the Linux transport probe. ([d5b86ae](https://github.com/rstreamlabs/rstream-go/commit/d5b86ae3a46f79b7c453a29544e561ce848c6cd0))
+* Release tests use a separate directory for each candidate. Archives exclude macOS metadata. ([668cca9](https://github.com/rstreamlabs/rstream-go/commit/668cca98878540af5b19a8c6db394bfe93281176))
 
 ## [1.40.0](https://github.com/rstreamlabs/rstream-go/compare/v1.39.0...v1.40.0) (2026-12-12)
 
