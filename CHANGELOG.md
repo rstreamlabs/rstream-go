@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.40.1](https://github.com/rstreamlabs/rstream-go/compare/v1.40.0...v1.40.1) (2026-12-19)
+
+### WebSocket connections
+
+* WebTTY now opens the requested tunnel through the Engine proxy. `Client.WatchWS` and `rstream events` negotiate the proxy connection once, even when both an Engine proxy and `HTTPS_PROXY` are configured. ([ea4e2d6](https://github.com/rstreamlabs/rstream-go/commit/ea4e2d6afc069ed68ca3b5b32234a35551bbd677))
+
+### Inventory watches
+
+* After a connection drops during maintenance, an established watch retries a temporary TLS internal error. The last snapshot stays stale until a new snapshot arrives. ([d0de65a](https://github.com/rstreamlabs/rstream-go/commit/d0de65aaf9182a0827f929f01b5ef2da915cd88e))
+
+### HTTP/3
+
+* An inventory watch over HTTP/3 now reconnects when the server closes the connection gracefully. The SDK marks the last snapshot stale until the new one arrives. ([87335ad](https://github.com/rstreamlabs/rstream-go/commit/87335adc595ef130bf40f283f386eccca3818a1f))
+* If an inventory read times out, the SDK retries once on a fresh connection within the original deadline. Open event streams can stay on the original connection. ([4144112](https://github.com/rstreamlabs/rstream-go/commit/41441124df5b5880903aa82718003414245fa235))
+
+### Examples
+
+* The Docker and YAML examples use the public `rstream/whoami:1.0.0` image. ([ffec641](https://github.com/rstreamlabs/rstream-go/commit/ffec6411eb56c872019a86a8befaeef9ad5ac848))
+* The private examples close their servers on shutdown. The MASQUE examples size datagrams to fit the tunnel. ([be06d26](https://github.com/rstreamlabs/rstream-go/commit/be06d268cbc95a60a03f59a223b3839fcceaf4f5))
+
+### Builds
+
+* When a candidate and a Go module tag point to the same commit, Make now uses the module version for local builds. ([8c4887d](https://github.com/rstreamlabs/rstream-go/commit/8c4887d7b2a8b0e1fc67a24d504f1ec77c1f60ed))
+* Tests and formatting now work when the checkout or Go installation path contains spaces. ([645394a](https://github.com/rstreamlabs/rstream-go/commit/645394a9d901d6df2426e978f34f486399e660ff))
+* Builds on other platforms skip the Linux transport probe. ([d5b86ae](https://github.com/rstreamlabs/rstream-go/commit/d5b86ae3a46f79b7c453a29544e561ce848c6cd0))
+* Release tests use a separate directory for each candidate. Archives exclude macOS metadata. ([668cca9](https://github.com/rstreamlabs/rstream-go/commit/668cca98878540af5b19a8c6db394bfe93281176))
+
 ## [1.40.0](https://github.com/rstreamlabs/rstream-go/compare/v1.39.0...v1.40.0) (2026-12-12)
 
 
