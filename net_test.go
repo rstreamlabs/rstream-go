@@ -93,6 +93,10 @@ func TestFramedPacketSizeAndShortReadErrors(t *testing.T) {
 	if _, err := readMessage(bufio.NewReader(&oversized)); err == nil || !strings.Contains(err.Error(), "framed packet too large") {
 		t.Fatalf("readMessage(oversize) error = %v", err)
 	}
+	// HTTP detection belongs to the Engine protocol, not framed datagrams.
+	if _, err := readMessage(bufio.NewReader(strings.NewReader("HTTP"))); err == nil || !strings.Contains(err.Error(), "framed packet too large") {
+		t.Fatalf("packet size error = %v", err)
+	}
 	var short bytes.Buffer
 	if err := binary.Write(&short, binary.BigEndian, uint32(4)); err != nil {
 		t.Fatalf("binary.Write() error = %v", err)

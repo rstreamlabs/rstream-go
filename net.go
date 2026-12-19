@@ -526,6 +526,12 @@ func (pl *packetListenerWrapper) err() error {
 	return pl.closeErr
 }
 
+type oversizedFrameError uint32
+
+func (size oversizedFrameError) Error() string {
+	return fmt.Sprintf("framed packet too large: %d bytes", size)
+}
+
 func readMessage(r *bufio.Reader) ([]byte, error) {
 	lengthBytes := make([]byte, 4)
 	if _, err := io.ReadFull(r, lengthBytes); err != nil {
@@ -533,7 +539,7 @@ func readMessage(r *bufio.Reader) ([]byte, error) {
 	}
 	length := binary.BigEndian.Uint32(lengthBytes)
 	if length > maxFramedPacketSize {
-		return nil, fmt.Errorf("framed packet too large: %d bytes", length)
+		return nil, oversizedFrameError(length)
 	}
 	msgBytes := make([]byte, length)
 	if _, err := io.ReadFull(r, msgBytes); err != nil {
@@ -567,6 +573,12 @@ func logProto(dir string, m proto.Message) {
 
 func readPbMessage(r *bufio.Reader) (*pb.Message, error) {
 	msgBytes, err := readMessage(r)
+	// Only interpret the rejected four-byte prefix on the Engine protocol.
+	// Never wait for a status line or include response data in diagnostics.
+	const httpPrefix oversizedFrameError = 0x48545450 // "HTTP" in network byte order
+	if err == httpPrefix {
+		return nil, errors.New("received HTTP prefix instead of an rstream frame (check the Engine address and proxy support for rstrm/1)")
+	}
 	if err != nil {
 		return nil, err
 	}
