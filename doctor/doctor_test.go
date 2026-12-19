@@ -177,7 +177,7 @@ func TestDoctorEngineAggregatesHealthAndInventory(t *testing.T) {
 	defer server.Close()
 	report := Report{}
 	checkDoctorEngine(t.Context(), &report, doctorTestResolved(server))
-	if len(report.Checks) != 1 || report.Checks[0].Name != "engine" || report.Checks[0].Status != StatusPass || report.Checks[0].Message != "engine is ready" {
+	if len(report.Checks) != 1 || report.Checks[0].Name != "engine" || report.Checks[0].Status != StatusPass || report.Checks[0].Message != "Engine HTTP API is ready" {
 		t.Fatalf("engine check = %#v", report.Checks)
 	}
 	if report.Checks[0].Details["clients"] != "1" || report.Checks[0].Details["tunnels"] != "1" || report.Checks[0].Details["onlineTunnels"] != "1" {

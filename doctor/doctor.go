@@ -240,6 +240,9 @@ func checkDoctorNetwork(ctx context.Context, report *Report, resolved config.Res
 	tlsResult := <-tlsResultCh
 	quicResult := <-quicResultCh
 	tlsStatus, quicStatus := doctorTransportProbeStatuses(mode, tlsResult.OK, quicResult.OK)
+	if tlsResult.MissingALPN {
+		tlsStatus = StatusWarn
+	}
 	report.add("tls", tlsStatus, tlsResult.Message, tlsResult.Details)
 	report.add("quic_transport", quicStatus, quicResult.Message, quicResult.Details)
 	selected := "none"
@@ -250,24 +253,28 @@ func checkDoctorNetwork(ctx context.Context, report *Report, resolved config.Res
 		selected = "tls"
 		if tlsResult.OK {
 			selectionStatus = StatusPass
-			selectionMessage = "TLS tunnel transport is reachable"
+			selectionMessage = "TLS negotiated rstrm/1 (handshake only)"
 		}
 	case rstream.TunnelTransportModeQUIC:
 		selected = "quic"
 		if quicResult.OK {
 			selectionStatus = StatusPass
-			selectionMessage = "QUIC tunnel transport is reachable"
+			selectionMessage = "QUIC connection established (transport only)"
 		}
 	default:
 		if quicResult.OK {
 			selected = "quic"
 			selectionStatus = StatusPass
-			selectionMessage = "auto transport will prefer QUIC"
+			selectionMessage = "auto prefers QUIC (transport only)"
 		} else if tlsResult.OK {
 			selected = "tls"
 			selectionStatus = StatusWarn
-			selectionMessage = "auto transport will fall back to TLS"
+			selectionMessage = "auto can fall back to TLS (handshake only)"
 		}
+	}
+	if selected == "tls" && tlsResult.MissingALPN {
+		selectionStatus = StatusWarn
+		selectionMessage = "native tunnel protocol unverified (check the Engine address and proxy support for rstrm/1)"
 	}
 	checkDoctorDNS(ctx, report, resolved.Transport, host, selected)
 	report.add("tunnel_transport", selectionStatus, selectionMessage, map[string]string{"configuredMode": string(mode), "selectedMode": selected})
@@ -317,7 +324,7 @@ func checkDoctorEngine(ctx context.Context, report *Report, resolved config.Reso
 	if err != nil {
 		var apiError *rstream.APIError
 		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusForbidden {
-			report.add("engine", StatusWarn, "engine is ready; credential permissions restrict inventory access", nil)
+			report.add("engine", StatusWarn, "Engine HTTP API is ready, but credential permissions restrict inventory access", nil)
 			return
 		}
 		report.add("engine", StatusFail, "engine API is unavailable", map[string]string{"error": err.Error()})
@@ -327,13 +334,13 @@ func checkDoctorEngine(ctx context.Context, report *Report, resolved config.Reso
 	if err != nil {
 		var apiError *rstream.APIError
 		if errors.As(err, &apiError) && apiError.StatusCode == http.StatusForbidden {
-			report.add("engine", StatusWarn, "engine is ready; credential permissions restrict inventory access", nil)
+			report.add("engine", StatusWarn, "Engine HTTP API is ready, but credential permissions restrict inventory access", nil)
 			return
 		}
 		report.add("engine", StatusFail, "engine API is unavailable", map[string]string{"error": err.Error()})
 		return
 	}
-	report.add("engine", StatusPass, "engine is ready", map[string]string{"clients": strconv.Itoa(len(*clients)), "tunnels": strconv.Itoa(len(*tunnels)), "onlineTunnels": strconv.Itoa(countDoctorOnlineTunnels(*tunnels))})
+	report.add("engine", StatusPass, "Engine HTTP API is ready", map[string]string{"clients": strconv.Itoa(len(*clients)), "tunnels": strconv.Itoa(len(*tunnels)), "onlineTunnels": strconv.Itoa(countDoctorOnlineTunnels(*tunnels))})
 }
 
 func checkDoctorTunnelCreation(ctx context.Context, report *Report, resolved config.Resolved) {
@@ -421,9 +428,10 @@ func doctorPublishedHTTPTunnelProbe() doctorTunnelProbe {
 }
 
 type doctorTransportProbe struct {
-	OK      bool
-	Message string
-	Details map[string]string
+	MissingALPN bool
+	OK          bool
+	Message     string
+	Details     map[string]string
 }
 
 func probeDoctorTLS(ctx context.Context, resolved config.Resolved, host, address string) doctorTransportProbe {
@@ -445,7 +453,13 @@ func probeDoctorTLS(ctx context.Context, resolved config.Resolved, host, address
 	}
 	state := tlsConn.ConnectionState()
 	_ = conn.Close()
-	return doctorTransportProbe{OK: true, Message: "TLS handshake succeeded", Details: map[string]string{"address": address, "serverName": tlsCfg.ServerName, "version": tlsVersionName(state.Version)}}
+	details := map[string]string{"address": address, "serverName": tlsCfg.ServerName, "version": tlsVersionName(state.Version), "alpn": state.NegotiatedProtocol}
+	// The TLS handshake may succeed without ALPN. Keep the actual transport
+	// preference, but don't infer that the peer speaks the Engine protocol.
+	if state.NegotiatedProtocol == "" {
+		return doctorTransportProbe{OK: true, MissingALPN: true, Message: "TLS handshake succeeded without ALPN (expected rstrm/1)", Details: details}
+	}
+	return doctorTransportProbe{OK: true, Message: "TLS handshake succeeded (ALPN rstrm/1)", Details: details}
 }
 
 func probeDoctorQUIC(ctx context.Context, resolved config.Resolved, host, address string) doctorTransportProbe {
