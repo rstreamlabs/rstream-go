@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/rstreamlabs/rstream-go/internal/wsdial"
 )
 
 type Event struct {
@@ -794,6 +795,23 @@ func (w *wsConn) pingLoop() {
 	}
 }
 
+func (c *Client) dialWatchWS(ctx context.Context, _ string, addr string) (net.Conn, error) {
+	transport := c.apiDialer()
+	if tcp, ok := transport.(*Transport); ok && tcp.ProxyFromEnvironment == nil && tcp.TLSProxyConfig == nil &&
+		proxyValue(tcp.ProxyHTTP) == "" && proxyValue(tcp.ProxySOCKS5) == "" {
+		// Preserve the historical HTTPS_PROXY default when no Engine policy
+		// was set. Never send separately configured credentials to that fallback.
+		proxyHTTP, proxySOCKS5, err := wsdial.Environment(addr, true)
+		if err != nil {
+			return nil, err
+		}
+		tcp.ProxyHTTP, tcp.ProxySOCKS5 = proxyHTTP, proxySOCKS5
+		tcp.ProxyUsername, tcp.ProxyPassword = nil, nil
+		tcp.ProxyHTTPHeaders = nil
+	}
+	return c.dialEngineWithTransportConfig(ctx, &addr, &[]string{"http/1.1"}, transport, c.apiTLSConfig(addr))
+}
+
 func (c *Client) openWS(ctx context.Context, engine, token string, params *WatchParams) (eventConn, error) {
 	u, err := url.Parse(engine + "/websocket")
 	if err != nil {
@@ -805,20 +823,11 @@ func (c *Client) openWS(ctx context.Context, engine, token string, params *Watch
 		return nil, err
 	}
 	u.RawQuery = q.Encode()
-	dialerTransport := c.apiDialer()
-	dialer := &websocket.Dialer{
-		NetDialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			np := []string{"http/1.1"}
-			return c.dialEngineWithTransportConfig(ctx, &addr, &np, dialerTransport, c.apiTLSConfig(addr))
-		},
-		EnableCompression: false,
-		Proxy:             http.ProxyFromEnvironment,
-	}
 	header := http.Header{}
 	if token != "" {
 		header.Set("Authorization", "Bearer "+token)
 	}
-	conn, resp, err := dialer.DialContext(ctx, u.String(), header)
+	conn, resp, err := wsdial.Dial(ctx, u.String(), header, c.dialWatchWS, 0, 0)
 	if err != nil {
 		if resp != nil {
 			statusCode := resp.StatusCode

@@ -43,6 +43,23 @@ A service with an explicit Engine address and runtime credential can use
 the [shared environment settings](002-cli-workflow.md#contexts-and-environments)
 instead. For a private Engine CA, configure that trust before connecting.
 
+## WebSocket proxy selection
+
+`Client.WatchWS` and the default `rstream events` stream use the Engine
+transport. An explicit HTTP or SOCKS5 proxy takes precedence over the
+environment, including `NO_PROXY`. Otherwise, `ProxyFromEnvironment` in Go
+(`transport.proxy.fromEnvironment` in YAML) selects the following behavior.
+
+| Setting | WebSocket events |
+| --- | --- |
+| Omitted | Use `HTTPS_PROXY` and honor `NO_PROXY`. |
+| True | Use `HTTPS_PROXY`, falling back to `ALL_PROXY`, and honor `NO_PROXY`. |
+| False | Ignore proxy environment variables. |
+
+`NO_PROXY` matches the destination of the Engine API request. For inventory,
+SSE and tunnel connections, environment proxy lookup requires explicit opt-in.
+See [WebTTY routing](../webtty/README.md#websocket-routing) for terminal connections.
+
 ## Serve a published HTTP route
 
 Install Go 1.27.5 or newer for this version of the SDK. From an empty
