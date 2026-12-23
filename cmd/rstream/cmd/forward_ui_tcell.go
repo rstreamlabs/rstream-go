@@ -28,6 +28,8 @@ type forwardUITCell struct {
 
 const maxFileActivities = 200
 
+var forwardScreenStyle = tcell.StyleDefault.Background(tcell.ColorBlack).Foreground(tcell.ColorWhite)
+
 func newForwardUITCell() (forwardUI, error) {
 	s, err := tcell.NewScreen()
 	if err != nil {
@@ -36,7 +38,7 @@ func newForwardUITCell() (forwardUI, error) {
 	if err = s.Init(); err != nil {
 		return nil, err
 	}
-	s.SetStyle(tcell.StyleDefault.Background(tcell.ColorBlack).Foreground(tcell.ColorWhite))
+	s.SetStyle(forwardScreenStyle)
 	return &forwardUITCell{
 		screen: s,
 		stop:   make(chan struct{}),
@@ -188,7 +190,7 @@ func (u *forwardUITCell) draw() {
 		label, value := r[0], r[1]
 		style := tcell.StyleDefault
 		if label == "update" && value != "-" {
-			style = style.Foreground(uiColorWarning)
+			style = forwardScreenStyle.Foreground(uiColorWarning)
 		}
 		printStyledLineTruncated(s, row, left, right, fmt.Sprintf("%-*s: %s", labelWidth, label, value), style)
 		row++

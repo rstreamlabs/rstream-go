@@ -91,7 +91,10 @@ func TestForwardUITCellUpdateWarning(t *testing.T) {
 				cells, _, _ := screen.GetContents()
 				var yellow strings.Builder
 				for _, cell := range cells {
-					if color, _, _ := cell.Style.Decompose(); color == tcell.ColorYellow {
+					if color, background, _ := cell.Style.Decompose(); color == tcell.ColorYellow {
+						if background != tcell.ColorBlack {
+							t.Fatalf("warning background = %v, want black", background)
+						}
 						yellow.WriteString(string(cell.Runes))
 					}
 				}
