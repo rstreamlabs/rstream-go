@@ -113,6 +113,10 @@ func (u *forwardUITCell) Stop() error {
 }
 
 func (u *forwardUITCell) SetStatus(s forwardStatus) {
+	if s.Update != nil {
+		notice := terminalSafe(*s.Update)
+		s.Update = &notice
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.status = s
@@ -171,7 +175,6 @@ func (u *forwardUITCell) draw() {
 	row = printWrappedLine(s, row, left, right, "this program is part of rstream (https://rstream.io/download) and was created using rstream Go SDK", maxRow)
 	row++
 	rows := forwardUIStatusRows(status, files)
-	lines := make([]string, 0, len(rows)+3)
 	labelWidth := 12
 	for _, r := range rows {
 		if len(r[0]) > labelWidth {
@@ -179,20 +182,25 @@ func (u *forwardUITCell) draw() {
 		}
 	}
 	for _, r := range rows {
-		lines = append(lines, fmt.Sprintf("%-*s: %s", labelWidth, r[0], r[1]))
-	}
-	if files {
-		lines = append(lines, "", "file activity:", "")
-	} else {
-		lines = append(lines, "", "incoming connections:", "")
-	}
-	for _, t := range lines {
 		if row > maxRow {
 			break
 		}
-		printLineTruncated(s, row, left, right, t)
+		label, value := r[0], r[1]
+		style := tcell.StyleDefault
+		if label == "update" && value != "-" {
+			style = style.Foreground(uiColorWarning)
+		}
+		printStyledLineTruncated(s, row, left, right, fmt.Sprintf("%-*s: %s", labelWidth, label, value), style)
 		row++
 	}
+	if row+1 <= maxRow {
+		heading := "incoming connections:"
+		if files {
+			heading = "file activity:"
+		}
+		printLineTruncated(s, row+1, left, right, heading)
+	}
+	row += 3
 	if files {
 		if len(activity) == 0 && row <= maxRow {
 			printLineTruncated(s, row, left, right, "no file activity yet")
@@ -311,6 +319,10 @@ func printWrappedLine(s tcell.Screen, start, left, right int, text string, maxRo
 }
 
 func printLineTruncated(s tcell.Screen, row, left, right int, text string) {
+	printStyledLineTruncated(s, row, left, right, text, tcell.StyleDefault)
+}
+
+func printStyledLineTruncated(s tcell.Screen, row, left, right int, text string, style tcell.Style) {
 	sw, _ := s.Size()
 	start := left
 	end := sw - right
@@ -324,7 +336,7 @@ func printLineTruncated(s tcell.Screen, row, left, right int, text string) {
 	}
 	col := start
 	for _, r := range rs {
-		s.SetContent(col, row, r, nil, tcell.StyleDefault)
+		s.SetContent(col, row, r, nil, style)
 		col++
 	}
 }

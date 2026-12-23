@@ -27,6 +27,7 @@ const (
 	uiPageTargetPicker   = "target-picker"
 	uiUpdateQueueSize    = 64
 	uiUpdateKey          = tcell.KeyF64
+	uiColorWarning       = tcell.ColorYellow
 )
 
 var (
@@ -341,7 +342,7 @@ func (u *uiApp) drainUpdates(apply bool) {
 
 func (u *uiApp) buildInventoryPage() {
 	u.headerMeta = newUITextLine(uiColorText)
-	u.updateNotice = newUITextLine(tcell.ColorYellow).SetDynamicColors(false)
+	u.updateNotice = newUITextLine(uiColorWarning).SetDynamicColors(false)
 	u.headerTabs = newUITextLine(uiColorText)
 	u.footerActions = newUITextLine(uiColorMuted)
 	u.footerMessage = newUITextLine(uiColorMuted)

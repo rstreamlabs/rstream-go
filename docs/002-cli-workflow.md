@@ -85,6 +85,10 @@ rstream forward 127.0.0.1:8080 --http
 Open the HTTPS address printed by the CLI. Expect `Hello from rstream` at
 both addresses and a request in the local server log.
 
+When the Engine reports a newer CLI build, the interactive terminal
+(`--output xterm`) highlights the `update` row in yellow. With no notice,
+the row shows a plain `-`. Text and JSON output stay uncolored.
+
 Stop the public forwarder with Ctrl+C. Leave the HTTP server running to
 [try private access](004-tunnel-configuration.md#try-a-private-connection)
 or [verify TLS termination](006-tls-dtls-tunnels.md#forward-a-tls-service)

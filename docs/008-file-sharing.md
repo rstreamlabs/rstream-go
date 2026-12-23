@@ -39,6 +39,9 @@ files belong to its sidecar.
 The share reads the directory live. Changes appear on refresh and can affect
 a download in progress. Use `--no-retry` to stop after a disconnect.
 
+As in `rstream forward`, the interactive terminal (`--output xterm`) highlights
+the `update` row in yellow when the Engine reports a newer CLI build.
+
 File sharing is unavailable in the restricted FIPS build for both WebDAV and WebRTC, including the WebTTY filesystem. See the [FIPS compatibility table](017-fips-140-3-profile.md#file-sharing-compatibility).
 
 ## Share without a public hostname

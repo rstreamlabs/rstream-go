@@ -5,6 +5,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,6 +66,50 @@ func TestForwardUITCellStatusOutput(t *testing.T) {
 		if strings.Contains(got, label) {
 			t.Errorf("screen output contains diagnostic label %q", label)
 		}
+	}
+}
+
+func TestForwardUITCellUpdateWarning(t *testing.T) {
+	for _, command := range []string{"forward", "files"} {
+		t.Run(command, func(t *testing.T) {
+			screen := tcell.NewSimulationScreen("UTF-8")
+			if err := screen.Init(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(screen.Fini)
+			screen.SetSize(80, 24)
+			ui := &forwardUITCell{screen: screen}
+			if command == "files" {
+				ui.SetFilesMode()
+			}
+			ctx := &forwardCtx{OutputFormat: forwardOutputFormatXTerm, UI: ui, Logger: slog.Default()}
+			check := func(update *string, want string) {
+				t.Helper()
+				ctx.setStatus(newForwardStatus(&rstream.ServerDetails{Update: update}))
+				ui.draw()
+				screen.Show()
+				cells, _, _ := screen.GetContents()
+				var yellow strings.Builder
+				for _, cell := range cells {
+					if color, _, _ := cell.Style.Decompose(); color == tcell.ColorYellow {
+						yellow.WriteString(string(cell.Runes))
+					}
+				}
+				if got := yellow.String(); got != want {
+					t.Fatalf("yellow text = %q, want %q", got, want)
+				}
+				if want == "" && !simulationScreenContains(cells, "update      : -") {
+					t.Fatal("missing neutral update placeholder")
+				}
+			}
+			check(rstream.StringPtr("Please update!"), "update      : Please update!")
+			check(nil, "")
+			check(rstream.StringPtr("\x1b[31mAvailable\ntoday\x1b[0m"), "update      : Available today")
+			check(rstream.StringPtr(" \t "), "")
+			screen.SetSize(31, 24)
+			check(rstream.StringPtr("A newer rstream version is available"), "update      : A newer rstream")
+			check(rstream.StringPtr(""), "")
+		})
 	}
 }
 
