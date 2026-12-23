@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/rstreamlabs/rstream-go/internal/cliupdate"
 	"github.com/rstreamlabs/rstream-go/internal/wsdial"
 )
 
@@ -691,6 +692,7 @@ func (c *Client) openSSE(ctx context.Context, engine, token string, params *Watc
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	cliupdate.SetHeader(ctx, req.Header)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -824,6 +826,7 @@ func (c *Client) openWS(ctx context.Context, engine, token string, params *Watch
 	}
 	u.RawQuery = q.Encode()
 	header := http.Header{}
+	cliupdate.SetHeader(ctx, header)
 	if token != "" {
 		header.Set("Authorization", "Bearer "+token)
 	}

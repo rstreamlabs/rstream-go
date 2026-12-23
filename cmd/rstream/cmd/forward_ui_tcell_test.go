@@ -5,6 +5,8 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,19 @@ import (
 	"github.com/rstreamlabs/rstream-go"
 	"github.com/rstreamlabs/rstream-go/fileserver"
 )
+
+func forwardScreenRows(screen tcell.SimulationScreen) []string {
+	cells, width, height := screen.GetContents()
+	var rows []string
+	for y := 0; y < height; y++ {
+		var row strings.Builder
+		for x := 0; x < width; x++ {
+			row.WriteString(string(cells[y*width+x].Runes))
+		}
+		rows = append(rows, strings.TrimSpace(row.String()))
+	}
+	return rows
+}
 
 func TestForwardUITCellStatusOutput(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
@@ -38,16 +53,7 @@ func TestForwardUITCellStatusOutput(t *testing.T) {
 	ui.SetStatus(status)
 	ui.draw()
 	screen.Show()
-	cells, width, height := screen.GetContents()
-	var rows []string
-	for y := 0; y < height; y++ {
-		var row strings.Builder
-		for x := 0; x < width; x++ {
-			row.WriteString(string(cells[y*width+x].Runes))
-		}
-		rows = append(rows, strings.TrimSpace(row.String()))
-	}
-	got := strings.Join(rows, "\n")
+	got := strings.Join(forwardScreenRows(screen), "\n")
 	wantStatus := fmt.Sprintf("version     : %s\n"+
 		"update      : available\n"+
 		"status      : online\n"+
@@ -68,6 +74,116 @@ func TestForwardUITCellStatusOutput(t *testing.T) {
 	}
 }
 
+func TestForwardUITCellStableLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name, heading, access, username string
+	}{
+		{"forward", "incoming connections:", "", ""},
+		{"files", "file activity:", "token", ""},
+		{"files with password", "file activity:", "password", "developer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			screen := tcell.NewSimulationScreen("UTF-8")
+			if err := screen.Init(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(screen.Fini)
+			screen.SetSize(112, 24)
+			ui := &forwardUITCell{screen: screen}
+			ctx := &forwardCtx{OutputFormat: forwardOutputFormatXTerm, UI: ui, Logger: slog.Default()}
+			online := newForwardStatus(&rstream.ServerDetails{Update: rstream.StringPtr("Please update!")})
+			online.Status = rstream.StringPtr("online")
+			online.Forwarding = rstream.StringPtr("https://demo.example.com")
+			if tc.access != "" {
+				info := fileserver.Info{Backend: "webdav", Username: tc.username, Access: "public"}
+				ui.SetFilesMode(info)
+				info.Access = tc.access
+				online.Files = &info
+			}
+			headingRow := -1
+			for _, phase := range []string{"initial", "connecting", "connected", "online", "disconnected", "connection failed", "connecting", "online"} {
+				access, url := "-", "-"
+				switch phase {
+				case "initial":
+					// The first draw can precede the first status from the connection loop.
+				case "online":
+					ctx.setStatus(online)
+					access, url = tc.access, *online.Forwarding
+				default:
+					ctx.setStatus(forwardStatus{Status: &phase})
+				}
+				ui.draw()
+				screen.Show()
+				rows := forwardScreenRows(screen)
+				row := slices.Index(rows, tc.heading)
+				if row < 0 || (headingRow >= 0 && row != headingRow) {
+					t.Fatalf("%s: %q at row %d, want %d", phase, tc.heading, row, headingRow)
+				}
+				headingRow = row
+				want := []string{"forwarding  : " + url}
+				if tc.access != "" {
+					want = append(want, "backend     : webdav", "mode        : read-only", "access      : "+access)
+				}
+				if tc.username != "" {
+					want = append(want, "username    : "+tc.username)
+				}
+				for _, line := range want {
+					if !slices.Contains(rows, line) {
+						t.Fatalf("%s: missing %q in %v", phase, line, rows)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestForwardUITCellUpdateWarning(t *testing.T) {
+	for _, command := range []string{"forward", "files"} {
+		t.Run(command, func(t *testing.T) {
+			screen := tcell.NewSimulationScreen("UTF-8")
+			if err := screen.Init(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(screen.Fini)
+			screen.SetSize(80, 24)
+			ui := &forwardUITCell{screen: screen}
+			if command == "files" {
+				ui.SetFilesMode(fileserver.Info{Backend: "webdav"})
+			}
+			ctx := &forwardCtx{OutputFormat: forwardOutputFormatXTerm, UI: ui, Logger: slog.Default()}
+			check := func(update *string, want string) {
+				t.Helper()
+				ctx.setStatus(newForwardStatus(&rstream.ServerDetails{Update: update}))
+				ui.draw()
+				screen.Show()
+				cells, _, _ := screen.GetContents()
+				var yellow strings.Builder
+				for _, cell := range cells {
+					if color, background, _ := cell.Style.Decompose(); color == tcell.ColorYellow {
+						if background != tcell.ColorBlack {
+							t.Fatalf("warning background = %v, want black", background)
+						}
+						yellow.WriteString(string(cell.Runes))
+					}
+				}
+				if got := yellow.String(); got != want {
+					t.Fatalf("yellow text = %q, want %q", got, want)
+				}
+				if want == "" && !simulationScreenContains(cells, "update      : -") {
+					t.Fatal("missing neutral update placeholder")
+				}
+			}
+			check(rstream.StringPtr("Please update!"), "update      : Please update!")
+			check(nil, "")
+			check(rstream.StringPtr("\x1b[31mAvailable\ntoday\x1b[0m"), "update      : Available today")
+			check(rstream.StringPtr(" \t "), "")
+			screen.SetSize(31, 24)
+			check(rstream.StringPtr("A newer rstream version is available"), "update      : A newer rstream")
+			check(rstream.StringPtr(""), "")
+		})
+	}
+}
+
 func TestForwardUITCellFilesModeShowsBoundedTransferHistory(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
@@ -76,7 +192,6 @@ func TestForwardUITCellFilesModeShowsBoundedTransferHistory(t *testing.T) {
 	t.Cleanup(screen.Fini)
 	screen.SetSize(100, 28)
 	ui := &forwardUITCell{screen: screen}
-	ui.SetFilesMode()
 	status := newForwardStatus(&rstream.ServerDetails{
 		Version:  rstream.StringPtr("2.3.4"),
 		Channel:  rstream.StringPtr("preview"),
@@ -90,6 +205,7 @@ func TestForwardUITCellFilesModeShowsBoundedTransferHistory(t *testing.T) {
 	status.Forwarding = rstream.StringPtr("https://files.example.com")
 	status.Forwarded = rstream.StringPtr("/Users/developer/project")
 	status.Files = &fileserver.Info{Backend: "webdav", Access: "password", Username: "developer"}
+	ui.SetFilesMode(*status.Files)
 	ui.SetStatus(status)
 	for i := 0; i < maxFileActivities+3; i++ {
 		ui.AddFileActivity(filesActivityEvent{
@@ -98,22 +214,13 @@ func TestForwardUITCellFilesModeShowsBoundedTransferHistory(t *testing.T) {
 			Bytes: 2048, DurationMS: 17, Outcome: "success",
 		})
 	}
-	_, _, files, activity := ui.snapshot()
-	if !files || len(activity) != maxFileActivities || activity[0].Path != "/report-003.csv" {
-		t.Fatalf("files snapshot = files:%v len:%d first:%q", files, len(activity), activity[0].Path)
+	snapshot, _, activity := ui.snapshot()
+	if snapshot.Files == nil || len(activity) != maxFileActivities || activity[0].Path != "/report-003.csv" {
+		t.Fatalf("files snapshot = files:%v len:%d first:%q", snapshot.Files, len(activity), activity[0].Path)
 	}
 	ui.draw()
 	screen.Show()
-	cells, width, height := screen.GetContents()
-	var rows []string
-	for y := 0; y < height; y++ {
-		var row strings.Builder
-		for x := 0; x < width; x++ {
-			row.WriteString(string(cells[y*width+x].Runes))
-		}
-		rows = append(rows, strings.TrimSpace(row.String()))
-	}
-	got := strings.Join(rows, "\n")
+	got := strings.Join(forwardScreenRows(screen), "\n")
 	wantStatus := fmt.Sprintf("version     : %s\n"+
 		"update      : available\n"+
 		"status      : online\n"+

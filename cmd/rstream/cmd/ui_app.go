@@ -27,6 +27,7 @@ const (
 	uiPageTargetPicker   = "target-picker"
 	uiUpdateQueueSize    = 64
 	uiUpdateKey          = tcell.KeyF64
+	uiColorWarning       = tcell.ColorYellow
 )
 
 var (
@@ -55,7 +56,9 @@ type uiApp struct {
 	app           *tview.Application
 	screen        tcell.Screen
 	pages         *tview.Pages
+	inventoryRoot *tview.Flex
 	headerMeta    *tview.TextView
+	updateNotice  *tview.TextView
 	headerTabs    *tview.TextView
 	table         *tview.Table
 	detail        *tview.TextView
@@ -339,6 +342,7 @@ func (u *uiApp) drainUpdates(apply bool) {
 
 func (u *uiApp) buildInventoryPage() {
 	u.headerMeta = newUITextLine(uiColorText)
+	u.updateNotice = newUITextLine(uiColorWarning).SetDynamicColors(false)
 	u.headerTabs = newUITextLine(uiColorText)
 	u.footerActions = newUITextLine(uiColorMuted)
 	u.footerMessage = newUITextLine(uiColorMuted)
@@ -393,11 +397,13 @@ func (u *uiApp) inventoryPage() tview.Primitive {
 	root := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(u.headerMeta, 1, 0, false).
+		AddItem(u.updateNotice, 0, 0, false).
 		AddItem(u.headerTabs, 1, 0, false).
 		AddItem(content, 0, 1, true).
 		AddItem(u.footerActions, 1, 0, false).
 		AddItem(u.footerMessage, 1, 0, false)
 	root.SetBackgroundColor(uiColorBackground)
+	u.inventoryRoot = root
 	return root
 }
 
@@ -453,6 +459,14 @@ func (u *uiApp) refreshChrome() {
 	meta := u.inventoryMetaText()
 	if u.headerMeta != nil {
 		u.headerMeta.SetText(meta)
+	}
+	if u.inventoryRoot != nil {
+		height := 0
+		if u.snapshot.Update != "" && u.switchingTo == "" {
+			height = 1
+			u.updateNotice.SetText("⚠ " + u.snapshot.Update)
+		}
+		u.inventoryRoot.ResizeItem(u.updateNotice, height, 0)
 	}
 	if u.headerTabs != nil {
 		u.headerTabs.SetText(u.inventoryTabsText())
