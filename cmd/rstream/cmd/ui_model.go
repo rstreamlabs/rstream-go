@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
+	"github.com/rstreamlabs/rstream-go/internal/cliupdate"
 	"github.com/rstreamlabs/rstream-go/webtty"
 )
 
@@ -39,12 +40,14 @@ type uiState struct {
 }
 
 type uiInitialState struct {
+	Update     json.RawMessage            `json:"update,omitempty"`
 	SnapshotAt time.Time                  `json:"snapshot_at"`
 	Clients    []rstream.ClientProperties `json:"clients"`
 	Tunnels    []rstream.TunnelInventory  `json:"tunnels"`
 }
 
 type uiSnapshot struct {
+	Update    string
 	Connected bool
 	LastError string
 	Clients   []rstream.ClientProperties
@@ -58,6 +61,7 @@ type uiStore struct {
 	updates   chan struct{}
 	connected bool
 	lastError string
+	update    string
 	clients   map[string]rstream.ClientProperties
 	tunnels   map[string]rstream.TunnelInventory
 }
@@ -83,6 +87,8 @@ func startUIStore(ctx context.Context, store *uiStore, client *rstream.Client, r
 func (s *uiStore) Changes() <-chan struct{} { return s.updates }
 
 func (s *uiStore) run(ctx context.Context, client *rstream.Client, ready chan<- error) {
+	identity := rstream.CompiletimeIdentity()
+	ctx = cliupdate.WithBuild(ctx, rstream.Agent, rstream.Channel, rstream.Version, identity.OS, identity.Arch)
 	backoff := time.Second
 	readyPending := ready != nil
 	signalReady := func(err error) {
@@ -144,6 +150,7 @@ func (s *uiStore) snapshot() uiSnapshot {
 	defer s.mu.RUnlock()
 	out := uiSnapshot{
 		Connected: s.connected,
+		Update:    s.update,
 		LastError: s.lastError,
 		Clients:   make([]rstream.ClientProperties, 0, len(s.clients)),
 		Tunnels:   make([]rstream.TunnelInventory, 0, len(s.tunnels)),
@@ -184,6 +191,9 @@ func (s *uiStore) setConnectionState(connected bool, lastError string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.connected = connected
+	if !connected {
+		s.update = ""
+	}
 	s.lastError = strings.TrimSpace(lastError)
 	s.notify()
 }
@@ -197,6 +207,7 @@ func (s *uiStore) applyEvent(event rstream.Event) error {
 		if err := json.Unmarshal(event.Object, &initial); err != nil {
 			return fmt.Errorf("decode state.initial: %w", err)
 		}
+		s.update = uiUpdateNotice(initial.Update)
 		s.clients = make(map[string]rstream.ClientProperties, len(initial.Clients))
 		for _, client := range initial.Clients {
 			if client.ID != "" {
@@ -242,6 +253,18 @@ func (s *uiStore) applyEvent(event rstream.Event) error {
 	}
 	s.notify()
 	return nil
+}
+
+// A malformed optional notice must not interrupt the inventory stream.
+func uiUpdateNotice(raw json.RawMessage) string {
+	if len(raw) == 0 || len(raw) > 1024 {
+		return ""
+	}
+	var notice string
+	if err := json.Unmarshal(raw, &notice); err != nil {
+		return ""
+	}
+	return terminalSafe(notice)
 }
 
 func (s *uiStore) notify() {

@@ -6,6 +6,12 @@ opens with your saved connections or the projects available to your login. If an
 expected resource is missing, check the active context and its Engine
 permissions.
 
+When a compatible Engine reports a newer stable CLI build for the local
+operating system and architecture, a yellow notice appears below the header
+in all three inventory views. The notice refreshes on reconnect or context
+change. It does not interrupt an active WebTTY session. Older Engines and
+Community Edition continue to show the inventory without a notice.
+
 | Key | Action |
 | --- | --- |
 | `1`, `2` or `3` | View WebTTY, tunnels or clients. |
