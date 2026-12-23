@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rstreamlabs/rstream-go/fileserver"
 )
 
 type forwardUITCell struct {
@@ -20,7 +21,7 @@ type forwardUITCell struct {
 	done         chan struct{}
 	status       forwardStatus
 	conns        []forwardConnInfo
-	files        bool
+	localFiles   *fileserver.Info
 	activity     []filesActivityEvent
 	activityNext int
 	started      bool
@@ -140,9 +141,11 @@ func (u *forwardUITCell) CloseConn(idx int) {
 	}
 }
 
-func (u *forwardUITCell) SetFilesMode() {
+func (u *forwardUITCell) SetFilesMode(info fileserver.Info) {
+	// Only an active tunnel confirms the effective access policy.
+	info.Access = "-"
 	u.mu.Lock()
-	u.files = true
+	u.localFiles = &info
 	u.mu.Unlock()
 }
 
@@ -159,7 +162,8 @@ func (u *forwardUITCell) AddFileActivity(event filesActivityEvent) {
 
 func (u *forwardUITCell) draw() {
 	s := u.screen
-	status, conns, files, activity := u.snapshot()
+	status, conns, activity := u.snapshot()
+	files := status.Files != nil
 	s.Clear()
 	sw, sh := s.Size()
 	if sw <= 0 || sh <= 0 {
@@ -176,7 +180,7 @@ func (u *forwardUITCell) draw() {
 	row++
 	row = printWrappedLine(s, row, left, right, "this program is part of rstream (https://rstream.io/download) and was created using rstream Go SDK", maxRow)
 	row++
-	rows := forwardUIStatusRows(status, files)
+	rows := forwardUIStatusRows(status)
 	labelWidth := 12
 	for _, r := range rows {
 		if len(r[0]) > labelWidth {
@@ -254,7 +258,7 @@ func (u *forwardUITCell) draw() {
 	}
 }
 
-func forwardUIStatusRows(status forwardStatus, files bool) [][2]string {
+func forwardUIStatusRows(status forwardStatus) [][2]string {
 	val := func(p *string) string {
 		if p == nil || *p == "" {
 			return "-"
@@ -262,28 +266,31 @@ func forwardUIStatusRows(status forwardStatus, files bool) [][2]string {
 		return *p
 	}
 	rows := [][2]string{{"version", val(status.Version)}, {"update", val(status.Update)}, {"status", val(status.Status)}}
-	if files {
-		rows = append(rows, [2]string{"forwarding", val(status.Forwarding)}, [2]string{"forwarded", val(status.Forwarded)})
-	} else {
-		rows = append(rows, [2]string{"plan", val(status.Plan)}, [2]string{"provider", val(status.Provider)}, [2]string{"region", val(status.Region)}, [2]string{"tunnel ID", val(status.TunnelID)}, [2]string{"forwarding", val(status.Forwarding)}, [2]string{"forwarded", val(status.Forwarded)})
+	if status.Files == nil {
+		rows = append(rows, [2]string{"plan", val(status.Plan)}, [2]string{"provider", val(status.Provider)}, [2]string{"region", val(status.Region)}, [2]string{"tunnel ID", val(status.TunnelID)})
 	}
-	if files && status.Files != nil {
-		rows = append(rows, [2]string{"backend", status.Files.Backend}, [2]string{"access", status.Files.Access})
-		if status.Files.Username != "" {
-			rows = append(rows, [2]string{"username", status.Files.Username})
+	rows = append(rows, [2]string{"forwarding", val(status.Forwarding)}, [2]string{"forwarded", val(status.Forwarded)})
+	if info := status.Files; info != nil {
+		rows = append(rows, [2]string{"backend", info.Backend}, [2]string{"access", info.Access})
+		if info.Username != "" {
+			rows = append(rows, [2]string{"username", info.Username})
 		}
-		rows = append(rows, [2]string{"mode", filesMode(status.Files)})
+		rows = append(rows, [2]string{"mode", filesMode(info)})
 	}
 	return rows
 }
 
-func (u *forwardUITCell) snapshot() (forwardStatus, []forwardConnInfo, bool, []filesActivityEvent) {
+func (u *forwardUITCell) snapshot() (forwardStatus, []forwardConnInfo, []filesActivityEvent) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	status := u.status
+	if status.Files == nil {
+		status.Files = u.localFiles
+	}
 	activity := make([]filesActivityEvent, 0, len(u.activity))
 	activity = append(activity, u.activity[u.activityNext:]...)
 	activity = append(activity, u.activity[:u.activityNext]...)
-	return u.status, append([]forwardConnInfo(nil), u.conns...), u.files, activity
+	return status, append([]forwardConnInfo(nil), u.conns...), activity
 }
 
 func formatFileBytes(value int64) string {
