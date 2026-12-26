@@ -43,6 +43,8 @@ const (
 )
 
 type TunnelProperties struct {
+	Guest                      *GuestAccess      `json:"-" yaml:"-"`
+	GuestAuth                  *string           `json:"guest_auth,omitempty"`
 	ID                         *string           `json:"id,omitempty"`
 	CreationDate               *time.Time        `json:"creation_date,omitempty"`
 	Name                       *string           `json:"name,omitempty"`
@@ -138,9 +140,10 @@ func cloneTunnelProperties(props TunnelProperties) TunnelProperties {
 		UpstreamTLS:                clonePtr(props.UpstreamTLS),
 		DatagramGuaranteedDelivery: clonePtr(props.DatagramGuaranteedDelivery),
 		AllowCrossRegionRouting:    clonePtr(props.AllowCrossRegionRouting),
-		TokenAuth:                  clonePtr(props.TokenAuth),
-		RstreamAuth:                clonePtr(props.RstreamAuth),
-		ChallengeMode:              clonePtr(props.ChallengeMode),
+		Guest:                      props.Guest.Clone(), GuestAuth: clonePtr(props.GuestAuth),
+		TokenAuth:     clonePtr(props.TokenAuth),
+		RstreamAuth:   clonePtr(props.RstreamAuth),
+		ChallengeMode: clonePtr(props.ChallengeMode),
 	}
 }
 
@@ -156,6 +159,9 @@ func cloneStringMap(values map[string]string) map[string]string {
 }
 
 func normalizeCreateTunnelProperties(props TunnelProperties) (TunnelProperties, error) {
+	if _, err := props.GuestMethod(); err != nil {
+		return props, err
+	}
 	if props.HTTPCORS != nil {
 		if props.Publish != nil && !*props.Publish || props.Protocol != nil && *props.Protocol != ProtocolHTTP {
 			return props, errors.New("CORS requires a published HTTP tunnel")

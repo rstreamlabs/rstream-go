@@ -53,8 +53,9 @@ type HTTPSpec struct {
 }
 
 type HTTPAuthSpec struct {
-	Token   *bool `yaml:"token,omitempty"`
-	Rstream *bool `yaml:"rstream,omitempty"`
+	Guest   *tunnelconfig.GuestSpec `yaml:"guest,omitempty"`
+	Token   *bool                   `yaml:"token,omitempty"`
+	Rstream *bool                   `yaml:"rstream,omitempty"`
 }
 
 type HTTPGateSpec struct {
@@ -124,6 +125,9 @@ func LoadConfig(path string) (FileConfig, error) {
 		return cfg, err
 	}
 	expanded := os.ExpandEnv(string(data))
+	if err := validateGuestMappings([]byte(expanded)); err != nil {
+		return cfg, err
+	}
 	if err := configdecode.YAML([]byte(expanded), &cfg); err != nil {
 		return cfg, fmt.Errorf("invalid run config YAML: %w", err)
 	}
@@ -337,6 +341,13 @@ func tunnelPropertiesFromSpec(spec *TunnelSpec) (rstream.TunnelProperties, error
 			props.HTTPVersion = &val
 		}
 		if spec.HTTP.Auth != nil {
+			if spec.HTTP.Auth.Guest != nil {
+				g, err := spec.HTTP.Auth.Guest.Resolve()
+				if err != nil {
+					return props, err
+				}
+				props.Guest = g
+			}
 			if spec.HTTP.Auth.Token != nil {
 				props.TokenAuth = spec.HTTP.Auth.Token
 			}

@@ -546,3 +546,16 @@ func TestDockerForwardIPv6AndNetworkBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestDocker(t *testing.T) {
+	if rstream.FIPSProfileEnabled() {
+		t.Skip("unavailable")
+	}
+	for name, want := range map[string]bool{"email-domains": true, "google-workspace": true, "password-file": false, "emails": false, "policy-ref": false, "password": false} {
+		info := ContainerInfo{ID: "x", Name: "app", Labels: map[string]string{"rstream.tunnel.app.forward": "8080", "rstream.tunnel.app.http.auth.guest." + name: "atelier.example"}, Networks: map[string]string{"app": "192.0.2.1"}}
+		result, err := ParseDesiredTunnels(info, "app", runmodel.ResolvedContext{})
+		if (err == nil) != want || err == nil && result[0].Props.Guest == nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
