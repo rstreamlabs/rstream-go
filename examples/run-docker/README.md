@@ -35,3 +35,7 @@ If you configured token authentication, use an authorized request and confirm
 an anonymous request is denied. Stop Compose with Ctrl+C,
 then run `docker compose down` to remove its containers and network.
 See [declarative tunnels](../../docs/007-declarative-tunnels.md) for label options.
+
+## Limit a preview to a GitHub organization
+
+Add `rstream.tunnel.preview.http.auth.guest.github-org=atelier` alongside the `preview` forward label, using the same tunnel name and the intended organization. Restart the service and check the visitor page in a new browser. Keep passwords and private recipient lists out of labels.

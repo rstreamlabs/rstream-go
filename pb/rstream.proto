@@ -14,7 +14,7 @@ extend google.protobuf.FieldOptions {
   string access = 51234;
 }
 
-option (protocol_version) = "1.4.7";
+option (protocol_version) = "1.4.8";
 
 package rstream.io_rstrm.protobuf;
 
@@ -104,6 +104,7 @@ message ServerDetails {
   google.protobuf.StringValue provider = 5;
   google.protobuf.StringValue region = 6;
   google.protobuf.StringValue update = 7;
+  repeated string guest_methods = 8;
 }
 
 // Optional browser access policy for a published HTTP tunnel.
@@ -146,6 +147,7 @@ message TunnelProperties {
   google.protobuf.BoolValue datagram_guaranteed_delivery = 25 [(access) = "read-write"];
   google.protobuf.BoolValue allow_cross_region_routing = 26 [(access) = "read-write"];
   HttpCors http_cors = 27 [(access) = "read-write"];
+  google.protobuf.StringValue guest_auth = 28 [(access) = "read-only"];
 }
 
 // When a client opens a new control channel to the server
@@ -192,7 +194,19 @@ message CloseControlChannelRsp {
 // to request a new tunnel be opened on the client's behalf
 // Tunnel name is optional and can be provided by the user to identify the tunnel
 
+// Private creation input. Do not copy this message into inventory or logs.
+message GuestAccess {
+  repeated string emails = 1;
+  repeated string email_domains = 2;
+  string google_workspace = 3;
+  string github_org = 4;
+  string microsoft_tenant = 5;
+  string password = 6;
+  string until = 7;
+}
+
 message OpenTunnelReq {
+  GuestAccess guest = 3;
   string request_id = 1;
   TunnelProperties tunnel_properties = 2;
 }

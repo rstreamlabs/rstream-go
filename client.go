@@ -78,13 +78,14 @@ type ClientDetails struct {
 }
 
 type ServerDetails struct {
-	Agent    *string
-	Channel  *string
-	Version  *string
-	Plan     *string
-	Provider *string
-	Region   *string
-	Update   *string
+	GuestMethods []string
+	Agent        *string
+	Channel      *string
+	Version      *string
+	Plan         *string
+	Provider     *string
+	Region       *string
+	Update       *string
 }
 
 func (c *Client) getEngine() (*string, error) {
@@ -144,13 +145,14 @@ func toServerDetails(details *pb.ServerDetails) *ServerDetails {
 		return nil
 	}
 	return &ServerDetails{
-		Agent:    stringPtrFromPbValue(details.Agent),
-		Channel:  stringPtrFromPbValue(details.Channel),
-		Version:  stringPtrFromPbValue(details.Version),
-		Plan:     stringPtrFromPbValue(details.Plan),
-		Provider: stringPtrFromPbValue(details.Provider),
-		Region:   stringPtrFromPbValue(details.Region),
-		Update:   stringPtrFromPbValue(details.Update),
+		GuestMethods: append([]string(nil), details.GuestMethods...),
+		Agent:        stringPtrFromPbValue(details.Agent),
+		Channel:      stringPtrFromPbValue(details.Channel),
+		Version:      stringPtrFromPbValue(details.Version),
+		Plan:         stringPtrFromPbValue(details.Plan),
+		Provider:     stringPtrFromPbValue(details.Provider),
+		Region:       stringPtrFromPbValue(details.Region),
+		Update:       stringPtrFromPbValue(details.Update),
 	}
 }
 
@@ -1033,6 +1035,11 @@ func (c *controlChannelImpl) CreateTunnel(ctx context.Context, props TunnelPrope
 		c.mu.Unlock()
 		return nil, err
 	}
+	guest, err := props.guestRequest(c.serverDetails)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
 	requestID := uuid.New().String()
 	pending := &pendingOpenTunnelReq{respCh: make(chan openTunnelResult, 1)}
 	c.pendingTunnels[requestID] = pending
@@ -1040,6 +1047,7 @@ func (c *controlChannelImpl) CreateTunnel(ctx context.Context, props TunnelPrope
 	msg := &pb.Message{
 		Payload: &pb.Message_OpenTunnelReq{
 			OpenTunnelReq: &pb.OpenTunnelReq{
+				Guest:            guest,
 				RequestId:        requestID,
 				TunnelProperties: toTunnelPropertiesPb(props),
 			},
@@ -1061,7 +1069,17 @@ func (c *controlChannelImpl) CreateTunnel(ctx context.Context, props TunnelPrope
 		}
 		return nil, failedErr
 	}
-	return c.awaitOpenTunnelResult(ctx, requestID, pending)
+	tunnel, err := c.awaitOpenTunnelResult(ctx, requestID, pending)
+	if err != nil || guest == nil {
+		return tunnel, err
+	}
+	expected, validationErr := props.GuestMethod()
+	effective, propertiesErr := tunnel.Properties()
+	if validationErr != nil || propertiesErr != nil || effective.GuestAuth == nil || *effective.GuestAuth != expected {
+		_ = tunnel.Close()
+		return nil, errors.New("the Engine did not confirm the requested guest method")
+	}
+	return tunnel, nil
 }
 
 func (c *controlChannelImpl) awaitOpenTunnelResult(ctx context.Context, requestID string, pending *pendingOpenTunnelReq) (Tunnel, error) {
@@ -1146,13 +1164,14 @@ func (c *controlChannelImpl) ServerDetails() *ServerDetails {
 		return nil
 	}
 	return &ServerDetails{
-		Agent:    clonePtr(c.serverDetails.Agent),
-		Channel:  clonePtr(c.serverDetails.Channel),
-		Version:  clonePtr(c.serverDetails.Version),
-		Plan:     clonePtr(c.serverDetails.Plan),
-		Provider: clonePtr(c.serverDetails.Provider),
-		Region:   clonePtr(c.serverDetails.Region),
-		Update:   clonePtr(c.serverDetails.Update),
+		GuestMethods: append([]string(nil), c.serverDetails.GuestMethods...),
+		Agent:        clonePtr(c.serverDetails.Agent),
+		Channel:      clonePtr(c.serverDetails.Channel),
+		Version:      clonePtr(c.serverDetails.Version),
+		Plan:         clonePtr(c.serverDetails.Plan),
+		Provider:     clonePtr(c.serverDetails.Provider),
+		Region:       clonePtr(c.serverDetails.Region),
+		Update:       clonePtr(c.serverDetails.Update),
 	}
 }
 

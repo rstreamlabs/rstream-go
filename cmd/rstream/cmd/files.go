@@ -17,18 +17,18 @@ import (
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
+	"github.com/rstreamlabs/rstream-go/cmd/rstream/internal/tunnelconfig"
 	"github.com/rstreamlabs/rstream-go/fileserver"
 	filesui "github.com/rstreamlabs/rstream-go/fileserver/ui"
 	"github.com/rstreamlabs/rstream-go/filesystem"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 func newFilesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		GroupID: "common", Use: "files [path]", Short: "Share a file or directory through an HTTPS tunnel",
 		Long:    "Share a file or directory in read-only mode by default. Use --read-write to enable WebDAV writes and --no-ui to serve only transfer endpoints. The default path is the current directory. Hidden files are excluded unless explicitly included. Access is public unless authentication is selected or required by the project.",
-		Example: "  rstream files ./exports\n  rstream files ./backup.tar.zst --password\n  rstream files ./exports --rstream-auth",
+		Example: "  rstream files ./exports\n  rstream files ./backup.tar.zst --password\n  rstream files ./exports --rstream-auth\n  rstream files ./exports --guest-email alex@example.org",
 		Args:    cobra.MaximumNArgs(1), SilenceUsage: true, RunE: runFiles,
 	}
 	cmd.Flags().SortFlags = false
@@ -48,6 +48,8 @@ func newFilesCmd() *cobra.Command {
 	cmd.Flags().String("password-file", "", "read the password from a file, or - for stdin")
 	cmd.Flags().String("username", "rstream", "HTTP Basic username")
 	cmd.Flags().Bool("rstream-auth", false, "require rstream account authentication (Pro or Enterprise)")
+	addGuestFlags(cmd)
+	cmd.Flags().Bool("challenge-mode", false, "require an interactive browser challenge before access")
 	cmd.Flags().Bool("token-auth", false, "require an rstream token (for authenticated HTTP clients)")
 	cmd.Flags().Bool("retry", true, "enable automatic reconnection on disconnect")
 	cmd.Flags().Bool("no-retry", false, "disable automatic reconnection")
@@ -76,6 +78,9 @@ func runFiles(cmd *cobra.Command, args []string) error {
 	if strings.ContainsAny(username, ":\r\n") || username == "" {
 		return fmt.Errorf("--username must be nonempty and contain no colon or newline")
 	}
+	if guestRequested(cmd) && (serviceConfig.ReadWrite || cmd.Flags().Changed("password") || cmd.Flags().Changed("password-file") || cmd.Flags().Changed("username")) {
+		return fmt.Errorf("guest access requires read-only files without local Basic authentication")
+	}
 	password, err := filesPassword(cmd, username)
 	if err != nil {
 		return err
@@ -97,6 +102,13 @@ func runFiles(cmd *cobra.Command, args []string) error {
 		Name:        getStringPtr(cmd, "name"), Hostname: getStringPtr(cmd, "host"),
 		TokenAuth: getBoolPtr(cmd, "token-auth"), RstreamAuth: getBoolPtr(cmd, "rstream-auth"),
 		Labels: getStringArrayMap(cmd, "label"),
+	}
+	props.ChallengeMode = getBoolPtr(cmd, "challenge-mode")
+	if err := applyGuestFlags(cmd, props, root); err != nil {
+		return err
+	}
+	if password != "" && boolPtrValue(props.ChallengeMode) {
+		return errors.New("local Basic authentication cannot be combined with a browser challenge")
 	}
 	if password != "" && (boolPtrValue(props.TokenAuth) || boolPtrValue(props.RstreamAuth)) {
 		return fmt.Errorf("local password authentication cannot be combined with --token-auth or --rstream-auth")
@@ -169,17 +181,7 @@ func filesPassword(cmd *cobra.Command, username string) (string, error) {
 		return "", nil
 	}
 	if prompt {
-		input, ok := cmd.InOrStdin().(*os.File)
-		if !ok || !term.IsTerminal(int(input.Fd())) {
-			return "", fmt.Errorf("--password requires a terminal; use --password-file - for stdin")
-		}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "HTTP Basic username: %s\nPassword for rstream files: ", username)
-		value, err := readPasswordContext(cmd.Context(), input)
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr())
-		if err != nil {
-			return "", err
-		}
-		return validateFilesPassword(value)
+		return promptPassword(cmd, fmt.Sprintf("HTTP Basic username: %s\nPassword for rstream files: ", username))
 	}
 	var reader io.Reader = cmd.InOrStdin()
 	if filename != "-" {
@@ -190,11 +192,7 @@ func filesPassword(cmd *cobra.Command, username string) (string, error) {
 		defer file.Close()
 		reader = file
 	}
-	value, err := io.ReadAll(io.LimitReader(reader, 4097))
-	if err != nil {
-		return "", fmt.Errorf("read password: %w", err)
-	}
-	return validateFilesPassword([]byte(strings.TrimSuffix(strings.TrimSuffix(string(value), "\n"), "\r")))
+	return tunnelconfig.ReadPassword(reader)
 }
 
 func validateFilesPassword(value []byte) (string, error) {
@@ -236,6 +234,15 @@ func (s *forwardCtx) serveLocalHTTP(ctx context.Context, tunnel rstream.Tunnel, 
 }
 
 func filesAccess(props rstream.TunnelProperties, password bool) (string, error) {
+	if props.GuestAuth != nil && *props.GuestAuth != "" && *props.GuestAuth != "none" {
+		if password {
+			return "", errors.New("local password authentication cannot be combined with guest access")
+		}
+		if boolPtrValue(props.TokenAuth) {
+			return "guest_or_token", nil
+		}
+		return "guest", nil
+	}
 	if password {
 		if boolPtrValue(props.TokenAuth) || boolPtrValue(props.RstreamAuth) {
 			return "", fmt.Errorf("the project requires edge authentication; remove local password authentication and use --token-auth or --rstream-auth")
@@ -247,6 +254,9 @@ func filesAccess(props rstream.TunnelProperties, password bool) (string, error) 
 	}
 	if boolPtrValue(props.TokenAuth) {
 		return "token", nil
+	}
+	if boolPtrValue(props.ChallengeMode) {
+		return "challenge", nil
 	}
 	return "public", nil
 }

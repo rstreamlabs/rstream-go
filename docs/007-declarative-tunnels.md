@@ -90,6 +90,7 @@ The example uses the selected context. Optional `contexts` entries can reference
 | `tunnel.allowCrossRegionRouting`                | Boolean permitting cross-region routing                                   | Subject to Engine policy.                                                            |
 | `tunnel.datagramGuaranteedDelivery`             | Boolean selecting reliable datagram framing                               | Datagram tunnels only; do not enable blindly for latency-sensitive RTP.              |
 | `tunnel.http.version`                           | `http/1.1`, `h2c` or `h3`                                                 | HTTP only; upstream TLS/ALPN has its own rules.                                      |
+| `tunnel.http.auth.guest` | One guest method and an optional deadline, or an exclusive policy file. |
 | `tunnel.http.auth.token`, `.rstream`            | Booleans enabling machine token or account authentication                 | HTTP only; project policy and availability apply.                                    |
 | `tunnel.http.gate.challenge`                    | Boolean browser challenge gate                                            | HTTP only; does not replace authentication.                                          |
 | `tunnel.http.cors`                              | Object of origin/method/header lists and credentials/cache policy         | Published HTTP only; see the example below.                                          |
@@ -108,6 +109,28 @@ When opening a control channel for a tunnel:
    - inline object: used directly
    - string: reference to `contexts.<name>`
 2. CLI/global context resolution (`--context` or default configured context)
+
+## Guest policies
+
+Publish an HTTP service with one visitor policy. This example requires active GitHub organization membership.
+
+```yaml
+version: 1
+tunnels:
+  - name: preview
+    forward: "127.0.0.1:3000"
+    tunnel:
+      protocol: http
+      publish: true
+      http:
+        auth:
+          guest:
+            githubOrg: atelier
+```
+
+Use `emails` and `emailDomains` as arrays for codes. For a single organization, set `googleWorkspace`, `githubOrg` or `microsoftTenant`. For a shared secret, set `passwordFile` to a file readable only by the runner. A future `until` timestamp limits any method. Alternatively, `policyFile` loads the entire guest mapping from a separate file. Use absolute paths. Nested references, empty policies and unreadable files stop creation. Reapply the configuration when rotating a policy.
+
+Docker labels accept `email-domains` as a comma-separated list, or one of `google-workspace`, `github-org` and `microsoft-tenant`. Add `until` for a deadline. Keep private data outside labels. To opt in to a named policy, set `RSTREAM_GUEST_POLICY_PREVIEW` to an absolute file path in the runner environment and use `rstream.tunnel.preview.http.auth.guest.policy-ref=PREVIEW`. Only grant references to trusted workloads because every discovered container on that runner can select the approved name.
 
 ## Docker Labels (`--docker`)
 
@@ -146,6 +169,7 @@ Each `<name>` identifies one tunnel declared on the container. The label suffix 
 | `rstream.tunnel.<name>.trusted-ips`                  | Comma-separated source CIDRs permitted by edge policy.                            |
 | `rstream.tunnel.<name>.geoip`                        | Comma-separated ISO two-letter country codes restricting edge access.             |
 | `rstream.tunnel.<name>.http.version`                 | http/1.1 or h2c or h3                                                             |
+| `rstream.tunnel.<name>.http.auth.guest.*` | Guest method, deadline or approved policy reference. |
 | `rstream.tunnel.<name>.http.auth.token`              | Boolean enabling HTTP token access.                                               |
 | `rstream.tunnel.<name>.http.auth.rstream`            | Boolean enabling edge account access, subject to plan.                            |
 | `rstream.tunnel.<name>.http.gate.challenge`          | Boolean browser challenge gate; does not grant authorization.                     |
