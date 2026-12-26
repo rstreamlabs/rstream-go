@@ -29,7 +29,10 @@ Select a profile when creating an identity. Existing identities keep their origi
 
 For [explicit endpoint trust](../docs/webtty/001-server-trust.md#require-end-to-end-terminal-encryption),
 use `GenerateWebTTYEndpointIdentityForSuite(KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM)`
-to generate a hybrid identity. X-Wing combines ML-KEM-768 and X25519 in HPKE
+to generate an experimental hybrid identity. The
+[HPKE hybrid specification](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)
+is still a draft. Test both endpoints and recording replay before upgrades.
+X-Wing combines ML-KEM-768 and X25519 in HPKE
 base mode with HKDF-SHA256 and AES-256-GCM. It uses a 1216-byte public
 key, a 32-byte private seed and a 1120-byte encapsulation. Keep the suite
 with the private seed when storing it. The length alone is ambiguous.
