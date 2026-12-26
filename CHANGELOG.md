@@ -2,18 +2,14 @@
 
 ## [1.41.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.41.0) (2026-12-26)
 
+### CLI update notices
 
-### Features
+* `rstream ui` shows a yellow notice below the header when a compatible Engine reports a newer stable CLI build for your platform. The notice refreshes when you reconnect or switch contexts. Active WebTTY sessions stay open. ([889e691](https://github.com/rstreamlabs/rstream-go/commit/889e6918521645a3fc73ef8a08e2b34a753a85ad))
+* The interactive `rstream forward` and `rstream files` screens highlight the `update` row in yellow and preserve the terminal background. Text and JSON output stay uncolored. ([c2702ff](https://github.com/rstreamlabs/rstream-go/commit/c2702ff969ef0a866af666cf64504454dee8b5c9))
 
-* **cli:** highlight available updates in ui, forward and files ([9904875](https://github.com/rstreamlabs/rstream-go/commit/9904875f01a66f895e4fb045f58fa12300326df5))
-* **cli:** show available updates in the interactive inventory ([889e691](https://github.com/rstreamlabs/rstream-go/commit/889e6918521645a3fc73ef8a08e2b34a753a85ad))
+### File sharing
 
-
-### Bug Fixes
-
-* **cli:** highlight update warnings in interactive forward and files output ([3291b9a](https://github.com/rstreamlabs/rstream-go/commit/3291b9a6c8aa71e800bf9e07ffec43896f843420))
-* **cli:** keep file sharing status rows stable across reconnects ([09f785a](https://github.com/rstreamlabs/rstream-go/commit/09f785a8b09abd23b7a10b95f90b58e6726463e3))
-* **cli:** preserve the status screen background on yellow warnings ([c2702ff](https://github.com/rstreamlabs/rstream-go/commit/c2702ff969ef0a866af666cf64504454dee8b5c9))
+* `rstream files` keeps the status rows in place while connecting and reconnecting. The access policy and forwarding address appear when the tunnel comes online. ([09f785a](https://github.com/rstreamlabs/rstream-go/commit/09f785a8b09abd23b7a10b95f90b58e6726463e3))
 
 ## [1.40.1](https://github.com/rstreamlabs/rstream-go/compare/v1.40.0...v1.40.1) (2026-12-19)
 
