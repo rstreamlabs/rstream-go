@@ -51,3 +51,7 @@ defer tunnel.Close()
 ```
 
 The program still owns the listener. Keep private input in memory for reconnects. Inventory returns only `GuestAuth`. A constrained issuer sets `EngineTokenGrant.CreateTunnels` and `Guests: &rstream.GuestGrant{EmailDomains: []string{"example.org"}}`. Include `TokenAuth: true` in the grant to require the mixed mode. The signed claims are readable by the token holder. `Password: true` authorizes the method without recording the password.
+
+## Upgrade order
+
+Use an Engine that accepts control protocol 1.4.8 before upgrading the agent. An older Engine rejects this client at connection time, including for non-guest tunnels. Guest creation also requires explicit advertisement of the selected method. Keep the existing agent until the Engine is compatible.
