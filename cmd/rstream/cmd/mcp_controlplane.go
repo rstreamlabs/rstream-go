@@ -157,7 +157,12 @@ func controlPlaneOpenAPIURL(origin string) string {
 
 func mcpAgentGuidance() map[string]any {
 	return map[string]any{
-		"guest_access":        "For an HTTPS preview without visitor accounts, inspect rstream_local_tunnel_expose via tools/list. Choose guest_emails and/or guest_email_domains for codes or exactly one of guest_google_workspace, guest_github_org, guest_microsoft_tenant. guest_until is optional. Installed arguments do not guarantee Engine or project permission. Never drop protection on failure. Never pass passwords or mint credentials. A shared password requires a local CLI prompt.",
+		"guest_access": "For a visitor without an rstream account, check tools/list and the project's plan, grant and policy. " +
+			"Use rstream_local_tunnel_expose with guest_emails and/or guest_email_domains for email codes, or exactly one of guest_google_workspace, guest_github_org, guest_microsoft_tenant for membership. " +
+			"Use guest_until for an absolute RFC3339 deadline. A domain code does not prove organization membership. Never broaden a mailbox into a domain. " +
+			"Do not add a token path unless requested. Do not combine with rstream Auth or mTLS. If a method is missing or denied, stop without publishing, dropping protection or minting credentials. " +
+			"For a single read-only file, use rstream files with that file path and --guest-email. Do not share the parent directory. " +
+			"For a shared password, have the operator use --guest-password at the local CLI prompt. Never put a password or one-time code in chat or MCP arguments.",
 		"application_runtime": "For application-owned tunnel lifecycle, prefer SDKs over MCP or shelling out. Node.js tunnel runtimes use @rstreamlabs/runtime with Client, createTunnel, serve, private dial, AbortSignal cancellation, and tunnel close/cleanup. Node.js API and inventory code uses @rstreamlabs/tunnels for Engine inventory, watch streams, scoped tokens, and TURN helpers. Go services and devices use github.com/rstreamlabs/rstream-go with Connect, CreateTunnel, Dial, context cancellation, and Close. Native C++ applications use the rstream C++ SDK from github.com/rstreamlabs/rstream-cpp with io_rstrm::client, async_create_tunnel, async_accept, io_rstrm::socket, and io_rstrm::endpoint. MCP is an operator/workstation integration for setup, diagnostics, managed local tunnels, and remote operations.",
 		"sdk_api_map": map[string]any{
 			"nodejs_runtime": []string{"@rstreamlabs/runtime", "Client", "client.createTunnel(...)", "tunnel.serve(server)", "client.dial(...) for private tunnels", "AbortController/AbortSignal cancellation", "tunnel.close() cleanup"},
