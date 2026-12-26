@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.41.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.41.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** highlight available updates in ui, forward and files ([9904875](https://github.com/rstreamlabs/rstream-go/commit/9904875f01a66f895e4fb045f58fa12300326df5))
+* **cli:** show available updates in the interactive inventory ([889e691](https://github.com/rstreamlabs/rstream-go/commit/889e6918521645a3fc73ef8a08e2b34a753a85ad))
+
+
+### Bug Fixes
+
+* **cli:** highlight update warnings in interactive forward and files output ([3291b9a](https://github.com/rstreamlabs/rstream-go/commit/3291b9a6c8aa71e800bf9e07ffec43896f843420))
+* **cli:** keep file sharing status rows stable across reconnects ([09f785a](https://github.com/rstreamlabs/rstream-go/commit/09f785a8b09abd23b7a10b95f90b58e6726463e3))
+* **cli:** preserve the status screen background on yellow warnings ([c2702ff](https://github.com/rstreamlabs/rstream-go/commit/c2702ff969ef0a866af666cf64504454dee8b5c9))
+
 ## [1.40.1](https://github.com/rstreamlabs/rstream-go/compare/v1.40.0...v1.40.1) (2026-12-19)
 
 ### WebSocket connections
