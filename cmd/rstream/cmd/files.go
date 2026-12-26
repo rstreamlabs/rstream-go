@@ -107,9 +107,6 @@ func runFiles(cmd *cobra.Command, args []string) error {
 	}
 	defer s.Close()
 	s.Logger = slog.With("cmd", "files")
-	if ui, ok := s.UI.(interface{ SetFilesMode() }); ok {
-		ui.SetFilesMode()
-	}
 	// Engine owns the published policy, including authentication failures.
 	serviceConfig.CORS = nil
 	serviceConfig.RTC = rtcConfig
@@ -123,6 +120,9 @@ func runFiles(cmd *cobra.Command, args []string) error {
 	}
 	defer service.Close()
 	s.LocalHTTP = &localHTTPService{Server: service, Root: root, Password: password != ""}
+	if ui, ok := s.UI.(interface{ SetFilesMode(fileserver.Info) }); ok {
+		ui.SetFilesMode(service.Info())
+	}
 	if err := runForwardWithUI(cmd.Context(), s.UI, s.run); err != nil && err != context.Canceled {
 		return err
 	}

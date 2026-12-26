@@ -243,7 +243,7 @@ func TestFilesStatusReportsWriteCapability(t *testing.T) {
 			t.Fatalf("text status: %s", output.String())
 		}
 		found := false
-		for _, row := range forwardUIStatusRows(status, true) {
+		for _, row := range forwardUIStatusRows(status) {
 			if row[0] == "mode" {
 				found = row[1] == want
 			}

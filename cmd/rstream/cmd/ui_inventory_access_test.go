@@ -28,6 +28,9 @@ func uiVisibleTestTunnels() []rstream.TunnelInventory {
 }
 
 func TestUIRestrictedInventoryOverNetwork(t *testing.T) {
+	channel, version, os, arch := rstream.Channel, rstream.Version, rstream.OS, rstream.Arch
+	rstream.Channel, rstream.Version, rstream.OS, rstream.Arch = "stable", "1.0.0", "linux", "x86_64"
+	defer func() { rstream.Channel, rstream.Version, rstream.OS, rstream.Arch = channel, version, os, arch }()
 	for _, clientsOnly := range []bool{false, true} {
 		for _, transport := range []string{"sse", "websocket"} {
 			t.Run(fmt.Sprintf("%s/clientsOnly=%v", transport, clientsOnly), func(t *testing.T) {
@@ -39,11 +42,24 @@ func TestUIRestrictedInventoryOverNetwork(t *testing.T) {
 					deniedPath = "/api/tunnels"
 					wantClients, wantTunnels, wantServers = 1, 0, 0
 				}
+				wantUpdate := ""
+				if !clientsOnly {
+					wantUpdate = "Please update!"
+					inventory.Update = mustJSON(t, wantUpdate)
+				}
 				initial := rstream.Event{Type: "state.initial", Object: mustJSON(t, inventory)}
 				encoded := mustJSON(t, initial)
 				var deniedListRequests atomic.Int32
 				upgrader := websocket.Upgrader{}
 				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != deniedPath {
+						if got := r.Header.Get("Rstream-CLI-Update"); got != "rstream stable 1.0.0 linux x86_64" {
+							t.Errorf("CLI update header = %q", got)
+						}
+						if r.Header.Get("Authorization") != "Bearer engine-token" || r.URL.RawQuery != "params=null" {
+							t.Error("unexpected watch credentials or query")
+						}
+					}
 					switch r.URL.Path {
 					case deniedPath:
 						deniedListRequests.Add(1)
@@ -95,7 +111,7 @@ func TestUIRestrictedInventoryOverNetwork(t *testing.T) {
 				}
 				defer result.Close()
 				snapshot := result.store.snapshot()
-				if !snapshot.Connected || len(snapshot.Clients) != wantClients || len(snapshot.Tunnels) != wantTunnels || len(snapshot.WebTTY) != wantServers {
+				if !snapshot.Connected || snapshot.Update != wantUpdate || len(snapshot.Clients) != wantClients || len(snapshot.Tunnels) != wantTunnels || len(snapshot.WebTTY) != wantServers {
 					t.Fatalf("unexpected inventory: %+v", snapshot)
 				}
 				if deniedListRequests.Load() != 1 {
