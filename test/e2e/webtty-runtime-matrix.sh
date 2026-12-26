@@ -580,6 +580,35 @@ if [ "$PROFILE" = "full-direct" ]; then
   run_case "cpp-client/go-server/plain" cpp_client_text "go-server-plain" --uri="$go_cpp_plain_addr" --transport=plain -I -T -- /bin/sh -c "printf go-server-plain"
   run_case "cpp-client/go-server/plain/remote-exit-before-eof" cpp_client_remote_exit_before_eof "cpp-go-plain-early-exit" "$EARLY_EXIT_SIZE" --uri="$go_cpp_plain_addr" --transport=plain
 
+  for profile in hybrid fips-compatible; do
+    label=xwing
+    if [ "$profile" = fips-compatible ]; then
+      label=p256
+    fi
+    profile_client="$TMP_DIR/$label-client.identity.json"
+    "$RSTREAM" webtty identity create --identity-file "$profile_client" --crypto-profile "$profile" >/dev/null
+    profile_authorized=$(authorized_client_from_identity "$profile_client")
+    profile_ring="$TMP_DIR/$label-client.keyring.json"
+    "$RSTREAM" webtty identity keyring import --source "$profile_client" --file "$profile_ring" --valid-for 1h >/dev/null
+    for native in go cpp; do
+      profile_addr="127.0.0.1:$(reserve_port)"
+      profile_server="$TMP_DIR/$label-$native.identity.json"
+      "$RSTREAM" webtty identity create --identity-file "$profile_server" --crypto-profile "$profile" >/dev/null
+      profile_known=$(known_server_from_identity "$profile_server")
+      if [ "$native" = go ]; then
+        start_go_server "$label-go" --listen "$profile_addr" --allow-unauthenticated --e2e --identity-file "$profile_server" --authorized-client-key "$profile_authorized"
+      else
+        server_ring="$TMP_DIR/$label-server.keyring.json"
+        "$RSTREAM" webtty identity keyring import --source "$profile_server" --file "$server_ring" --valid-for 1h >/dev/null
+        start_cpp_server "$label-cpp" --uri="$profile_addr" --transport=websocket --allow-unauthenticated --e2e --identity-file="$server_ring" --authorized-client-key="$profile_authorized"
+      fi
+      wait_tcp "$profile_addr"
+      run_case "go-client/$native-server/ws/$label" go_exec_text "go-$label" --url "ws://$profile_addr" --known-server-key "$profile_known" --identity-file "$profile_client" -- /bin/sh -c "printf go-$label"
+      run_case "cpp-client/$native-server/ws/$label" cpp_client_text "cpp-$label" --uri="$profile_addr" --transport=websocket --known-server-key="$profile_known" --identity-file="$profile_ring" -I -T -- /bin/sh -c "printf cpp-$label"
+      run_case "js-client/$native-server/ws/$label" env WEBTTY_RUNTIME_E2E_URL="ws://$profile_addr" WEBTTY_RUNTIME_E2E_RECIPIENT="$profile_known" WEBTTY_RUNTIME_E2E_CLIENT_IDENTITY_FILE="$profile_client" WEBTTY_RUNTIME_E2E_KEY_CONTEXT="runtime/js-$label" npm --prefix "$JS_ROOT/packages/webtty" run test:runtime
+    done
+  done
+
   cpp_e2e_port=$(reserve_port)
   cpp_e2e_addr="127.0.0.1:$cpp_e2e_port"
   cpp_e2e_identity="$TMP_DIR/cpp-server.identity.json"
