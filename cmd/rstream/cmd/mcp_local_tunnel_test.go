@@ -182,3 +182,29 @@ func TestMCPLocalTunnelStopRemovesKnownDeadSession(t *testing.T) {
 		t.Fatalf("expected local tunnel to be removed, got %#v", sessions)
 	}
 }
+
+func TestGuestMCP(t *testing.T) {
+	if rstream.FIPSProfileEnabled() {
+		t.Skip("unavailable")
+	}
+	input := mcpLocalTunnelExposeToolProperties()
+	if input["guest_emails"] == nil || input["guest_github_org"] == nil || input["guest_password"] != nil || mcpAgentGuidance()["guest_access"] == nil {
+		t.Fatal("missing or unsafe guest discovery")
+	}
+	args := map[string]json.RawMessage{"port": json.RawMessage(`"3000"`), "guest_emails": json.RawMessage(`["dev@example.org"]`)}
+	_, _, props, err := mcpLocalTunnelArgs(args, "project.cluster.example.com:443")
+	if err != nil || props.Guest == nil {
+		t.Fatal("guest parsing", err)
+	}
+	process := strings.Join(mcpLocalTunnelForwardArgs("localhost", "3000", props), " ")
+	if !strings.Contains(process, "--guest-policy-file -") || strings.Contains(process, "@") {
+		t.Fatal("private inputs on command line")
+	}
+	for k, v := range map[string]string{"guest_password": `"secret"`, "guest_github_org": `"atelier"`, "guest_until": `null`, "guest_email_domains": `[]`, "rstream_auth": `true`, "publish": `false`, "protocol": `"tcp"`, "guest_email": `"other@example.org"`} {
+		args[k] = json.RawMessage(v)
+		if _, _, _, err := mcpLocalTunnelArgs(args, "project.cluster.example.com:443"); err == nil {
+			t.Errorf("%s did not fail closed", k)
+		}
+		delete(args, k)
+	}
+}

@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 )
 
 type mcpLocalTunnelSession struct {
+	GuestAuth                  string    `json:"guest_auth,omitempty"`
 	ID                         string    `json:"id"`
 	Name                       string    `json:"name"`
 	TunnelID                   string    `json:"tunnel_id"`
@@ -112,11 +114,11 @@ func mcpLocalTunnelStop(args map[string]json.RawMessage) (map[string]any, error)
 }
 
 func mcpLocalTunnelExposeToolDescription() string {
-	return "Expose a local service through a persistent rstream forward process managed by the local MCP tunnel registry. Supports the same tunnel option families as rstream forward for local services, including HTTP versions, token auth, rstream Auth, challenge mode, TLS/mTLS, Geo/IP filters, labels, stable domains, and publish/private mode. If the local runtime has no ready context, pass project, project_name, project_endpoint, or project_id instead of minting a token manually. Use the returned cleanup_tool and cleanup_id with the matching MCP stop tool to clean up MCP-managed local tunnels."
+	return "Expose a local service through a persistent rstream forward process managed by the local MCP tunnel registry. For guest links without a visitor account, use guest_emails, guest_email_domains or one guest organization field. Never retry as public or accept passwords. Supports the same tunnel option families as rstream forward for local services, including HTTP versions, token auth, rstream Auth, challenge mode, TLS/mTLS, Geo/IP filters, labels, stable domains, and publish/private mode. If the local runtime has no ready context, pass project, project_name, project_endpoint, or project_id instead of minting a token manually. Use the returned cleanup_tool and cleanup_id with the matching MCP stop tool to clean up MCP-managed local tunnels."
 }
 
 func mcpLocalTunnelExposeToolProperties() map[string]any {
-	return map[string]any{
+	props := map[string]any{
 		"port":                         mcpStringSchema("Local port to expose, such as 3000."),
 		"host":                         mcpStringSchema("Optional local host, defaults to localhost."),
 		"name":                         mcpStringSchema("Optional tunnel name."),
@@ -143,6 +145,10 @@ func mcpLocalTunnelExposeToolProperties() map[string]any {
 		"trusted_ips": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional allowed IP or CIDR ranges for published edge access."},
 		"labels":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional rstream labels as key=value entries."},
 	}
+	for name, property := range guestToolProperties() {
+		props[name] = property
+	}
+	return props
 }
 
 func mcpStringEnumSchema(description string, values []string) map[string]any {
@@ -202,6 +208,9 @@ func mcpLocalTunnelProperties(args map[string]json.RawMessage, name string, stab
 		return nil, err
 	}
 	if err := mcpLocalTunnelApplySecurityOptions(args, props); err != nil {
+		return nil, err
+	}
+	if err := applyGuestToolOptions(args, props); err != nil {
 		return nil, err
 	}
 	if err := mcpLocalTunnelValidateTunnelProperties(props); err != nil {
@@ -489,6 +498,16 @@ func startMCPLocalTunnelProcess(configPath string, host string, port string, pro
 	}
 	defer logFile.Close()
 	cmd := exec.Command(executable, mcpLocalTunnelForwardArgs(host, port, props)...)
+	if props.Guest != nil {
+		if props.Guest.Password != "" {
+			return nil, "", rstream.ErrGuestPolicy
+		}
+		policy, err := json.Marshal(props.Guest)
+		if err != nil {
+			return nil, "", err
+		}
+		cmd.Stdin = bytes.NewReader(policy)
+	}
 	cmd.Env = append(os.Environ(), "RSTREAM_CONFIG="+configPath)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -502,6 +521,9 @@ func startMCPLocalTunnelProcess(configPath string, host string, port string, pro
 func mcpLocalTunnelForwardArgs(host string, port string, props *rstream.TunnelProperties) []string {
 	args := []string{"forward", net.JoinHostPort(host, port), "--output", "json", "--name", statusString(props.Name)}
 	args = append(args, forwardArgsFromTunnelProperties(props)...)
+	if props.Guest != nil {
+		args = append(args, "--guest-policy-file", "-")
+	}
 	keys := make([]string, 0, len(props.Labels))
 	for key := range props.Labels {
 		keys = append(keys, key)
@@ -656,6 +678,9 @@ func readMCPLocalTunnelOnlineStatus(logPath string, props *rstream.TunnelPropert
 			continue
 		}
 		if status.Status != nil && strings.Contains(*status.Status, "failed") {
+			if props.Guest != nil {
+				return nil, fmt.Errorf("guest publication failed, check method availability and project grants before retrying with the same protection: %s", *status.Status)
+			}
 			return nil, fmt.Errorf("%s", *status.Status)
 		}
 		if status.Status != nil && *status.Status == "online" && status.Forwarding != nil && status.TunnelID != nil {
@@ -666,7 +691,9 @@ func readMCPLocalTunnelOnlineStatus(logPath string, props *rstream.TunnelPropert
 }
 
 func mcpLocalTunnelSessionFromStatus(tunnelID string, forwarding string, forwarded string, props *rstream.TunnelProperties, host string, port string, configPath string, logPath string, pid int) *mcpLocalTunnelSession {
-	return &mcpLocalTunnelSession{ID: tunnelID, Name: statusString(props.Name), TunnelID: tunnelID, URL: forwarding, Forwarded: forwarded, Host: host, Port: port, PID: pid, Publish: props.Publish == nil || *props.Publish, Protocol: localTunnelProtocolValue(props), HTTPVersion: localTunnelHTTPVersionValue(props), TokenAuth: boolPtrValue(props.TokenAuth), RstreamAuth: boolPtrValue(props.RstreamAuth), ChallengeMode: boolPtrValue(props.ChallengeMode), MTLSAuth: boolPtrValue(props.MTLSAuth), UpstreamTLS: boolPtrValue(props.UpstreamTLS), DatagramGuaranteedDelivery: boolPtrValue(props.DatagramGuaranteedDelivery), CleanupTool: "rstream_local_tunnel_stop", CleanupID: tunnelID, ConfigPath: configPath, LogPath: logPath, CreatedAt: time.Now().UTC()}
+	// The forward process has already validated and confirmed the method.
+	method, _ := props.GuestMethod()
+	return &mcpLocalTunnelSession{GuestAuth: method, ID: tunnelID, Name: statusString(props.Name), TunnelID: tunnelID, URL: forwarding, Forwarded: forwarded, Host: host, Port: port, PID: pid, Publish: props.Publish == nil || *props.Publish, Protocol: localTunnelProtocolValue(props), HTTPVersion: localTunnelHTTPVersionValue(props), TokenAuth: boolPtrValue(props.TokenAuth), RstreamAuth: boolPtrValue(props.RstreamAuth), ChallengeMode: boolPtrValue(props.ChallengeMode), MTLSAuth: boolPtrValue(props.MTLSAuth), UpstreamTLS: boolPtrValue(props.UpstreamTLS), DatagramGuaranteedDelivery: boolPtrValue(props.DatagramGuaranteedDelivery), CleanupTool: "rstream_local_tunnel_stop", CleanupID: tunnelID, ConfigPath: configPath, LogPath: logPath, CreatedAt: time.Now().UTC()}
 }
 
 func localTunnelProtocolValue(props *rstream.TunnelProperties) string {
