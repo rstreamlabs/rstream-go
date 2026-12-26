@@ -74,6 +74,26 @@ an error. Authenticate the remote offer before relying on the result.
 New session policies do not change the grant of a recording. Retain the
 original authorized recipient key and suite for replay.
 
+## Identity history and recording access
+
+[Create or import a keyring](../docs/webtty/001-server-trust.md#versioned-endpoint-keys)
+and call `LoadKeyring` for an owner-only file. `Endpoint` resolves a copy
+of a current pair by envelope suite and time. `PublicJSON` exports the
+signed public history. An enrollment must bind the ID, usage and initial
+fingerprint to the authorized principal through a trusted channel.
+
+Call `ParsePublicKeyring` to verify a history. On updates, call the
+**stored** record's `AcceptUpdate` and persist the accepted result with
+the authorization before using it. The history must extend the exact
+trusted prefix. Recheck `Active` at admission and attachment. The last
+generation alone can authorize a replacement and a signed revocation is
+terminal. Expiry never reactivates an older signer.
+
+For authorized replay, resolve `ArchiveRecipient` by the original envelope
+suite and key ID. The retained key and grant allow later decryption, even
+for an observer who saved both and subsequently obtained the private key.
+Keep this path separate from live admission and limit access to backups.
+
 ## Attach to a live managed session
 
 Use an Engine and session that support live attachment. With an authorized

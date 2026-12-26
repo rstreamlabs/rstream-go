@@ -130,6 +130,7 @@ func init() {
 	webttyIdentityListCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityRemoveCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityCmd.AddCommand(webttyIdentityCreateCmd)
+	webttyIdentityCmd.AddCommand(newWebTTYKeyringCommand())
 	webttyIdentityCmd.AddCommand(webttyIdentityShowCmd)
 	webttyIdentityCmd.AddCommand(webttyIdentityListCmd)
 	webttyIdentityCmd.AddCommand(webttyIdentityRemoveCmd)

@@ -257,6 +257,48 @@ rstream webtty known-server add prod-shell \
 rstream webtty exec --url rstrm://prod-shell --e2e -- whoami
 ```
 
+## Versioned endpoint keys
+
+Use a keyring when an application needs multiple encryption keys or
+retains recordings across rotations. Store it separately from the named
+identity directory. The private file contains the current signer and
+decryption keys for every retained generation. Protect its backups with
+the same access controls.
+
+To preserve the identifiers of an existing endpoint, import its private
+identity into a **new** file. The original file stays unchanged. Set the
+validity to your renewal interval and record the printed fingerprint.
+
+```sh
+rstream webtty identity keyring import \
+  --source "$HOME/.rstream/webtty/identities/dev-shell.identity.json" \
+  --file "$HOME/.rstream/webtty/keys/dev-shell.json" --valid-for 8760h
+```
+
+An application enrolling this endpoint can read the public history with
+`identity keyring public --file <path>`. Verify its fingerprint with the
+owner over a trusted channel. A valid signature alone cannot establish
+who owns a previously unknown identity.
+
+Rotate before the current generation expires. Use the fingerprint from
+the trusted record for `--expect`. The following example equips a standard
+build with an X-Wing key and a separate X25519 key.
+
+```sh
+rstream webtty identity keyring rotate \
+  --file "$HOME/.rstream/webtty/keys/dev-shell.json" \
+  --expect "$trusted_fingerprint" --valid-for 8760h \
+  --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1
+```
+
+For a fresh enrollment, use `create` with the same options except
+`--expect`. To end an enrollment, use `revoke --file <path> --expect
+<current-fingerprint>`. Deliver the updated public history to each
+verifier. The [Go keyring API](../../webtty/README.md#identity-history-and-recording-access)
+checks continuity. A local file change cannot revoke a remote permission,
+remove an old trust entry or erase a previously delivered decryption key.
+After expiry or loss of the current signer, use a fresh enrollment.
+
 ## Local trust files
 
 WebTTY files live under the WebTTY subtree, separate from workspace-managed
