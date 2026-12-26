@@ -21,6 +21,12 @@ Each host generates an endpoint identity. Exchange and verify only the
 public values. The server then checks the client's signature before opening
 a session.
 
+For a hybrid session-key exchange, add `--crypto-profile hybrid` to the
+server identity creation command below. Use a standard CLI and a client
+that supports X-Wing. The default profile uses X25519. The server's
+encryption key determines the envelope suite. The operator authenticates
+with a separate signing key.
+
 On the server host, create its identity and print only the public endpoint value:
 
 ```sh
@@ -57,6 +63,11 @@ with Engine access and the public server pin needs an authorized client
 identity to run a command. Check that a second client without that trust
 fails before opening a session. Keep private identity files on their owning
 hosts and stop the test server with Ctrl+C.
+
+To change the envelope suite, provision a new identity under a different
+name and verify its public value before updating the pin. A client cannot
+switch a hybrid session to a classical envelope. Keep any identity needed
+to read an earlier recording in protected storage.
 
 To provision FIPS-compatible endpoint keys with the standard CLI, add
 `--crypto-profile=fips-compatible` when creating both identities. A FIPS

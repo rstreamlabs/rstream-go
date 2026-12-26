@@ -22,9 +22,11 @@ import (
 const (
 	E2EIdentityFileVersion     = 1
 	E2EKeyFileCryptoSuite      = "webtty-e2e-x25519-hpke-aes-256-gcm-v1"
+	E2EXWingKeyFileCryptoSuite = "webtty-e2e-xwing-hpke-aes-256-gcm-v1"
 	E2EP256KeyFileCryptoSuite  = "webtty-e2e-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1"
 	E2EMixedKeyFileCryptoSuite = "webtty-e2e-mixed-v1"
 	WebTTYKeyAlgorithmX25519   = "webtty-x25519-hpke-v1"                               // gitleaks:allow -- public algorithm identifier
+	WebTTYKeyAlgorithmXWing    = "webtty-xwing-hpke-v1"                                // gitleaks:allow -- public algorithm identifier
 	WebTTYKeyAlgorithmP256     = "webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1" // gitleaks:allow -- public algorithm identifier
 )
 
@@ -105,6 +107,8 @@ func WebTTYKeyAlgorithmForSuite(suite KeyEnvelopeSuite) (string, error) {
 	switch suite {
 	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
 		return WebTTYKeyAlgorithmX25519, nil
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM:
+		return WebTTYKeyAlgorithmXWing, nil
 	case KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
 		return WebTTYKeyAlgorithmP256, nil
 	default:
@@ -118,6 +122,8 @@ func WebTTYKeyEnvelopeSuiteForAlgorithm(algorithm string) (KeyEnvelopeSuite, err
 	switch strings.TrimSpace(algorithm) {
 	case WebTTYKeyAlgorithmX25519:
 		suite = KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM
+	case WebTTYKeyAlgorithmXWing:
+		suite = KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM
 	case WebTTYKeyAlgorithmP256:
 		suite = KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce
 	default:
@@ -136,6 +142,8 @@ func e2eKeyFileCryptoSuiteForSuite(suite KeyEnvelopeSuite) (string, error) {
 	switch suite {
 	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
 		return E2EKeyFileCryptoSuite, nil
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM:
+		return E2EXWingKeyFileCryptoSuite, nil
 	case KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
 		return E2EP256KeyFileCryptoSuite, nil
 	default:
@@ -154,6 +162,8 @@ func e2eKeyEnvelopeSuiteForKeyFileCryptoSuite(cryptoSuite string) (KeyEnvelopeSu
 	switch strings.TrimSpace(cryptoSuite) {
 	case E2EKeyFileCryptoSuite:
 		suite = KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM
+	case E2EXWingKeyFileCryptoSuite:
+		suite = KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM
 	case E2EP256KeyFileCryptoSuite:
 		suite = KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce
 	default:
@@ -193,14 +203,14 @@ func E2EIdentityFromPrivateKeyForSuite(privateKey []byte, suite KeyEnvelopeSuite
 	if err := requireFIPSWebTTYRuntime(); err != nil {
 		return nil, err
 	}
-	curve, _, privateKeySize, err := e2eCurveParameters(suite)
+	kem, _, privateKeySize, err := e2eKEMParameters(suite)
 	if err != nil {
 		return nil, err
 	}
 	if len(privateKey) != privateKeySize {
 		return nil, fmt.Errorf("E2E identity private key must be %d bytes", privateKeySize)
 	}
-	key, err := curve.NewPrivateKey(privateKey)
+	key, err := kem.NewPrivateKey(privateKey)
 	if err != nil {
 		return nil, fmt.Errorf("parse E2E identity private key: %w", err)
 	}
@@ -221,7 +231,7 @@ func ParseE2EIdentityPrivateKey(value string) (*E2EIdentity, error) {
 	if strings.HasPrefix(value, "{") {
 		return DecodeE2EIdentityJSON([]byte(value))
 	}
-	_, _, privateKeySize, err := e2eCurveParameters(defaultE2EKeyEnvelopeSuite())
+	_, _, privateKeySize, err := e2eKEMParameters(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +377,7 @@ func DecodeE2EIdentityJSON(data []byte) (*E2EIdentity, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, publicKeySize, privateKeySize, err := e2eCurveParameters(suite)
+	_, publicKeySize, privateKeySize, err := e2eKEMParameters(suite)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +840,7 @@ func validateE2EIdentity(identity E2EIdentity) error {
 	if suite == 0 {
 		suite = defaultE2EKeyEnvelopeSuite()
 	}
-	_, publicKeySize, privateKeySize, err := e2eCurveParameters(suite)
+	_, publicKeySize, privateKeySize, err := e2eKEMParameters(suite)
 	if err != nil {
 		return err
 	}

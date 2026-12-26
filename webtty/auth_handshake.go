@@ -585,6 +585,9 @@ func webTTYProofSuites(grant *pb.SessionKeyGrant, fallback KeyEnvelopeSuite) (Pa
 	}
 	if grant != nil {
 		keyEnvelopeSuite = KeyEnvelopeSuite(grant.KeyEnvelopeSuite)
+		if keyEnvelopeSuite != fallback {
+			return 0, 0, errors.New("WebTTY grant and endpoint key envelope suites differ")
+		}
 		payloadSuite = PayloadCipherSuite(grant.PayloadSuite)
 		if err := validateE2ESuites(payloadSuite, keyEnvelopeSuite); err != nil {
 			return 0, 0, err

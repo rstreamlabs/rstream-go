@@ -66,6 +66,8 @@ enum KeyEnvelopeSuite {
   // P-256 ECDH plus HKDF-SHA256 and AES-256-GCM. The AEAD-generated nonce is
   // prefixed to KeyEnvelope.wrapped_key.
   KEY_ENVELOPE_SUITE_P256_HKDF_SHA256_AES_256_GCM_RANDOM_NONCE = 3;
+  // HPKE base mode with X-Wing (ML-KEM-768 and X25519, KEM 0x647a).
+  KEY_ENVELOPE_SUITE_HPKE_XWING_HKDF_SHA256_AES_256_GCM = 4;
 }
 
 enum ProtocolVersion {

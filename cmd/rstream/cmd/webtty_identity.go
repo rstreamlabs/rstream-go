@@ -120,7 +120,7 @@ var webttyKnownServerRemoveCmd = &cobra.Command{
 func init() {
 	webttyIdentityCreateCmd.Flags().String("name", "", "identity name")
 	webttyIdentityCreateCmd.Flags().String("identity-file", "", "local WebTTY endpoint identity file")
-	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, fips-compatible)")
+	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, fips-compatible)")
 	webttyIdentityCreateCmd.Flags().Bool("endpoint-identity", false, "print only the public endpoint identity")
 	webttyIdentityCreateCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityShowCmd.Flags().String("name", "", "identity name")
@@ -174,10 +174,12 @@ func webTTYIdentitySuiteFromProfile(cmd *cobra.Command) (webtty.KeyEnvelopeSuite
 	case "", "default":
 		algorithm := webtty.CurrentWebTTYKeyAlgorithm()
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(algorithm)
+	case "hybrid":
+		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmXWing)
 	case "fips", "fips-compatible":
 		return webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce, nil
 	default:
-		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, fips-compatible)", profile)
+		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, fips-compatible)", profile)
 	}
 }
 

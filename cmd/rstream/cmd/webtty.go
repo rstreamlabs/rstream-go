@@ -762,7 +762,7 @@ func webTTYWebTransportQUICConfig(tunneled bool) *quic.Config {
 }
 
 func generateWebTTYInternalWebTransportTLSConfig() (*tls.Config, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate WebTransport TLS key: %w", err)
 	}
