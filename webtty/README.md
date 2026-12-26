@@ -51,6 +51,29 @@ reconstruct an E2E session envelope for replay, join, or decrypt-material flows
 must use `key_context_raw`, which is the unpadded base64url encoding of the
 exact key-envelope/AAD context bytes used by the endpoint.
 
+## Key exchange and authentication policies
+
+`CryptoSuites()` lists complete envelope, signature and payload combinations.
+Use `SelectCryptoSuite(server, client, policies...)` to check two offers
+against local requirements. Include only trusted, provisioned keys and
+exclude any suite unavailable to even one recipient.
+
+```go
+suite, err := webtty.SelectCryptoSuite(
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteX25519P256, webtty.CryptoSuiteXWingP256},
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteXWingP256},
+    webtty.CryptoPolicy{KeyExchange: webtty.PostQuantumRequired},
+)
+```
+
+The example requires hybrid key exchange and accepts classical authentication.
+Set `Authentication` independently to require hybrid endpoint proofs. Each
+policy can further restrict `Suites`. A malformed list or a conflict returns
+an error. Authenticate the remote offer before relying on the result.
+
+New session policies do not change the grant of a recording. Retain the
+original authorized recipient key and suite for replay.
+
 ## Attach to a live managed session
 
 Use an Engine and session that support live attachment. With an authorized

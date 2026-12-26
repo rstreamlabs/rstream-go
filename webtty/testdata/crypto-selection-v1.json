@@ -1,0 +1,21 @@
+[
+  {"name":"prefer hybrid exchange","server":[1,2,3],"client":[2,1,3],"selected":3},
+  {"name":"classic server","server":[1],"client":[3,1],"selected":1},
+  {"name":"server preference breaks tie","server":[2,1],"client":[1,2],"selected":2},
+  {"name":"classic only","server":[3,1],"client":[1,3],"policies":[{"keyExchange":"disabled"}],"selected":1},
+  {"name":"require hybrid exchange","server":[1,3],"client":[3,1],"policies":[{"keyExchange":"required"}],"selected":3},
+  {"name":"restrict build","server":[1,2,3],"client":[3,1,2],"policies":[{"suites":[2]}],"selected":2},
+  {"name":"independent authentication","server":[3],"client":[3],"policies":[{"authentication":"required"}],"error":"no-match"},
+  {"name":"no common suite","server":[1],"client":[2,3],"error":"no-match"},
+  {"name":"recipient lacks hybrid key","server":[1,3],"client":[1],"policies":[{"keyExchange":"required"}],"error":"no-match"},
+  {"name":"project minimum","server":[1,3],"client":[1,3],"policies":[{"keyExchange":"required"},{"keyExchange":"preferred","suites":[1]}],"error":"no-match"},
+  {"name":"contradictory policies","server":[1,3],"client":[1,3],"policies":[{"keyExchange":"required"},{"keyExchange":"disabled"}],"error":"no-match"},
+  {"name":"disjoint restrictions","server":[1,2],"client":[2,1],"policies":[{"suites":[2]},{"suites":[1]}],"error":"no-match"},
+  {"name":"unknown rule","server":[1],"client":[1],"policies":[{"authentication":"Required"}],"error":"invalid"},
+  {"name":"duplicate offer","server":[1,1],"client":[1],"error":"invalid"},
+  {"name":"unknown suite","server":[1,99],"client":[1],"error":"invalid"},
+  {"name":"missing offer","server":[1],"client":[],"error":"invalid"},
+  {"name":"unspecified suite","server":[1],"client":[0,1],"error":"invalid"},
+  {"name":"empty restriction","server":[1],"client":[1],"policies":[{"suites":[]}],"error":"invalid"},
+  {"name":"duplicate restriction","server":[1],"client":[1],"policies":[{"suites":[1,1]}],"error":"invalid"}
+]

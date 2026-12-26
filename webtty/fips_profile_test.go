@@ -374,3 +374,13 @@ func TestFIPSProfileRejectsHybridEndpoint(t *testing.T) {
 		t.Fatal("hybrid algorithm accepted in restricted profile")
 	}
 }
+
+func TestFIPSProfileCryptoSuiteSelection(t *testing.T) {
+	all := []CryptoSuiteID{CryptoSuiteXWingP256, CryptoSuiteX25519P256, CryptoSuiteP256P256}
+	if s, err := SelectCryptoSuite(all, all); err != nil || s.ID != CryptoSuiteP256P256 {
+		t.Fatalf("selected %v: %v", s, err)
+	}
+	if _, err := SelectCryptoSuite(all, all, CryptoPolicy{KeyExchange: PostQuantumRequired}); err != ErrNoCryptoSuite {
+		t.Fatalf("expected incompatible policy, got %v", err)
+	}
+}
