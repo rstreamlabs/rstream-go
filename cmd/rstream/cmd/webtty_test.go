@@ -486,7 +486,7 @@ func TestServeWebTransportWebTTYGracefulShutdownDeliversProtocolClose(t *testing
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("p384")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)
@@ -497,12 +497,14 @@ func TestServeWebTransportWebTTYGracefulShutdownDeliversProtocolClose(t *testing
 	go func() {
 		errCh <- serveWebTransportWebTTYOnPacketConn(ctx, packetConn, handler, nil, true, nil, closeDeadline, tlsConfig, false, slog.Default(), &webTTYGenerationGroup{}, nil, nil)
 	}()
+	roots := x509.NewCertPool()
+	roots.AddCert(tlsConfig.Certificates[0].Leaf)
 	clientOpenDeadline := 3 * time.Second
 	clientCloseDeadline := time.Second
 	session, err := webtty.OpenClientSession(t.Context(), &webtty.SessionConfig{
 		URL:           "https://" + packetConn.LocalAddr().String() + "/",
 		Transport:     webtty.WebTTYTransportWebTransport,
-		TLSConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSConfig:     &tls.Config{RootCAs: roots, ServerName: "rstream-webtty-internal", MinVersion: tls.VersionTLS13},
 		CmdArgs:       []string{os.Args[0], "-test.run=^TestCmdWebTTYInterruptHelperProcess$"},
 		EnvVars:       []string{"RSTREAM_CMD_WEBTTY_TEST_INTERRUPT_HELPER=1", "GOCOVERDIR=" + t.TempDir()},
 		OpenDeadline:  &clientOpenDeadline,
@@ -548,7 +550,7 @@ func TestServeWebTransportWebTTYPTYShutdownDoesNotWaitForDeadline(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("rsa3072")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)
@@ -745,7 +747,7 @@ func TestServeWebTransportWebTTYDrainsEstablishedSessionAfterControlFailure(t *t
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("rsa3072")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)

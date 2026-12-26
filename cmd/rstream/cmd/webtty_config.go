@@ -54,8 +54,9 @@ type webTTYServerRuntimeE2EConfig struct {
 }
 
 type webTTYServerRuntimeTLSConfig struct {
-	CertFile *string `yaml:"certFile,omitempty"`
-	KeyFile  *string `yaml:"keyFile,omitempty"`
+	InternalKeyType *string `yaml:"internalKeyType,omitempty"`
+	CertFile        *string `yaml:"certFile,omitempty"`
+	KeyFile         *string `yaml:"keyFile,omitempty"`
 }
 
 type webTTYServerRuntimeFSConfig struct {
@@ -152,6 +153,7 @@ func webTTYBindings(cfg *webTTYServerRuntimeConfig) webTTYRuntimeBindings {
 			{"identity", "e2e.identity", &cfg.E2E.Identity},
 			{"identity-file", "e2e.identityFile", &cfg.E2E.IdentityFile},
 			{"authorized-clients-file", "e2e.authorizedClientsFile", &cfg.E2E.AuthorizedClientsFile},
+			{"internal-tls-key-type", "tls.internalKeyType", &cfg.TLS.InternalKeyType},
 			{"tls-cert-file", "tls.certFile", &cfg.TLS.CertFile},
 			{"tls-key-file", "tls.keyFile", &cfg.TLS.KeyFile},
 			{"fs-root", "filesystem.root", &cfg.Filesystem.Root},

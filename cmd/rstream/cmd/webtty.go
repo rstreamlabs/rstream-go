@@ -5,11 +5,13 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -537,7 +539,8 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 			if !ok {
 				return fmt.Errorf("webtransport tunnel does not implement rstream.PacketListener")
 			}
-			tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+			keyType, _ := cmd.Flags().GetString("internal-tls-key-type")
+			tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig(keyType)
 			if err != nil {
 				return err
 			}
@@ -761,8 +764,30 @@ func webTTYWebTransportQUICConfig(tunneled bool) *quic.Config {
 	return cfg
 }
 
-func generateWebTTYInternalWebTransportTLSConfig() (*tls.Config, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 3072)
+func webTTYInternalTLSKeyType(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "p384":
+		return "p384", nil
+	case "rsa3072":
+		return "rsa3072", nil
+	default:
+		return "", fmt.Errorf("--internal-tls-key-type must be rsa3072 or p384")
+	}
+}
+
+func generateWebTTYInternalWebTransportTLSConfig(value string) (*tls.Config, error) {
+	keyType, err := webTTYInternalTLSKeyType(value)
+	if err != nil {
+		return nil, err
+	}
+	var key crypto.Signer
+	usage := x509.KeyUsageDigitalSignature
+	if keyType == "p384" {
+		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	} else {
+		key, err = rsa.GenerateKey(rand.Reader, 3072)
+		usage |= x509.KeyUsageKeyEncipherment
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate WebTransport TLS key: %w", err)
 	}
@@ -770,22 +795,20 @@ func generateWebTTYInternalWebTransportTLSConfig() (*tls.Config, error) {
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		NotBefore:    time.Now().Add(-time.Minute),
 		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:     usage,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{"rstream-webtty-internal", "localhost"},
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, key.Public(), key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate WebTransport TLS certificate: %w", err)
 	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	leaf, err := x509.ParseCertificate(certDER)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load generated WebTransport TLS certificate: %w", err)
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
+		Certificates: []tls.Certificate{{Certificate: [][]byte{certDER}, PrivateKey: key, Leaf: leaf}},
 		MinVersion:   tls.VersionTLS13,
 		NextProtos:   []string{http3.NextProtoH3},
 	}, nil
@@ -876,6 +899,7 @@ func addWebTTYServerFlags(cmd *cobra.Command) {
 	cmd.Flags().String("login-user", "", "existing local OS username used for every login session")
 	cmd.Flags().Bool("allow-client-user", false, "allow clients to request an OS user in login execution mode")
 	cmd.Flags().String("transport", defaultWebTTYServerTransportFlag(), "WebTTY transport (plain, websocket, webtransport)")
+	cmd.Flags().String("internal-tls-key-type", "rsa3072", "certificate key for internal rstream WebTransport (rsa3072, p384)")
 	cmd.Flags().String("tls-cert-file", "", "TLS certificate file for local plain TLS or WebTransport")
 	cmd.Flags().String("tls-key-file", "", "TLS private key file for local plain TLS or WebTransport")
 	cmd.Flags().Bool("e2e", false, "require end-to-end encrypted WebTTY terminal content")
@@ -969,6 +993,15 @@ func validateWebTTYServerFlags(cmd *cobra.Command) error {
 	}
 	if _, err := webTTYServerEnrollmentPathFromFlags(cmd); err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("internal-tls-key-type") {
+		if !useRstream || transport != webtty.WebTTYTransportWebTransport {
+			return fmt.Errorf("--internal-tls-key-type requires WebTransport over rstream")
+		}
+		keyType, _ := cmd.Flags().GetString("internal-tls-key-type")
+		if _, err := webTTYInternalTLSKeyType(keyType); err != nil {
+			return err
+		}
 	}
 	if useRstream && cmd.Flags().Changed("listen") {
 		return fmt.Errorf("--listen cannot be used with --rstream, --server-id, or --server-enrollment")

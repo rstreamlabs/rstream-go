@@ -6,6 +6,8 @@ package cmd
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
 	"path/filepath"
@@ -164,7 +166,12 @@ func checkHybridRecording(t *testing.T, grant *webtty.SessionKeyGrant, operator 
 }
 
 func TestWebTTYInternalWebTransportCertificate(t *testing.T) {
-	cfg, err := generateWebTTYInternalWebTransportTLSConfig()
+	cmd := newTestWebTTYServerCommand()
+	keyType, err := cmd.Flags().GetString("internal-tls-key-type")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := generateWebTTYInternalWebTransportTLSConfig(keyType)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +181,28 @@ func TestWebTTYInternalWebTransportCertificate(t *testing.T) {
 	}
 	if key, ok := cert.PublicKey.(*rsa.PublicKey); !ok || key.N.BitLen() != 3072 {
 		t.Fatal("expected an RSA-3072 internal WebTransport certificate")
+	}
+}
+
+func TestWebTTYInternalWebTransportP384Certificate(t *testing.T) {
+	cfg, err := generateWebTTYInternalWebTransportTLSConfig("p384")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := cfg.Certificates[0].Leaf
+	if key, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P384() || cert.KeyUsage != x509.KeyUsageDigitalSignature || cert.SignatureAlgorithm != x509.ECDSAWithSHA384 {
+		t.Fatal("expected a signing-only P-384 certificate")
+	}
+	for _, value := range []string{"", "rsa1024", "p256"} {
+		if _, err := generateWebTTYInternalWebTransportTLSConfig(value); err == nil {
+			t.Fatalf("unexpected key type %q", value)
+		}
+	}
+	cmd := newTestWebTTYServerCommand()
+	if err := cmd.Flags().Set("internal-tls-key-type", "p384"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWebTTYServerFlags(cmd); err == nil || !strings.Contains(err.Error(), "--internal-tls-key-type") {
+		t.Fatalf("unexpected key selection outside WebTransport over rstream: %v", err)
 	}
 }
