@@ -1621,6 +1621,8 @@ func webTTYPayloadCipherSuiteFromAPI(value string) (webtty.PayloadCipherSuite, e
 
 func webTTYKeyEnvelopeSuiteFromAPI(value string) (webtty.KeyEnvelopeSuite, error) {
 	switch strings.TrimSpace(value) {
+	case "hpke-xwing-hkdf-sha256-aes-256-gcm":
+		return webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM, nil
 	case "hpke-x25519-hkdf-sha256-aes-256-gcm":
 		return webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM, nil
 	case "p256-hkdf-sha256-aes-256-gcm-random-nonce":

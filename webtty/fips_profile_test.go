@@ -365,3 +365,12 @@ func TestFIPSProfileRejectsFilesystemBackends(t *testing.T) {
 		})
 	}
 }
+
+func TestFIPSProfileRejectsHybridEndpoint(t *testing.T) {
+	if _, err := GenerateWebTTYEndpointIdentityForSuite(KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM); err == nil {
+		t.Fatal("hybrid endpoint accepted in restricted profile")
+	}
+	if _, err := WebTTYKeyEnvelopeSuiteForAlgorithm(WebTTYKeyAlgorithmXWing); err == nil {
+		t.Fatal("hybrid algorithm accepted in restricted profile")
+	}
+}

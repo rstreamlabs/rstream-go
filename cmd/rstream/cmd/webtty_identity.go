@@ -120,7 +120,7 @@ var webttyKnownServerRemoveCmd = &cobra.Command{
 func init() {
 	webttyIdentityCreateCmd.Flags().String("name", "", "identity name")
 	webttyIdentityCreateCmd.Flags().String("identity-file", "", "local WebTTY endpoint identity file")
-	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, fips-compatible)")
+	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, fips-compatible)")
 	webttyIdentityCreateCmd.Flags().Bool("endpoint-identity", false, "print only the public endpoint identity")
 	webttyIdentityCreateCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityShowCmd.Flags().String("name", "", "identity name")
@@ -174,10 +174,12 @@ func webTTYIdentitySuiteFromProfile(cmd *cobra.Command) (webtty.KeyEnvelopeSuite
 	case "", "default":
 		algorithm := webtty.CurrentWebTTYKeyAlgorithm()
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(algorithm)
+	case "hybrid":
+		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmXWing)
 	case "fips", "fips-compatible":
 		return webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce, nil
 	default:
-		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, fips-compatible)", profile)
+		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, fips-compatible)", profile)
 	}
 }
 
@@ -227,7 +229,11 @@ func listLocalWebTTYIdentities() ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, webTTYIdentityEntryOutput(name, identityPath, identity))
+		item, err := webTTYIdentityEntryOutput(name, identityPath, identity)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
 	}
 	sort.Slice(items, func(i int, j int) bool {
 		return fmt.Sprint(items[i]["name"]) < fmt.Sprint(items[j]["name"])
@@ -287,7 +293,10 @@ func writeWebTTYIdentityOutput(cmd *cobra.Command, status string, name string, i
 	}
 	output, _ := cmd.Flags().GetString("output")
 	output = strings.TrimSpace(strings.ToLower(output))
-	result := webTTYIdentityEntryOutput(name, identityPath, identity)
+	result, err := webTTYIdentityEntryOutput(name, identityPath, identity)
+	if err != nil {
+		return err
+	}
 	result["status"] = status
 	endpointOnly, _ := cmd.Flags().GetBool("endpoint-identity")
 	if endpointOnly {
@@ -305,6 +314,7 @@ func writeWebTTYIdentityOutput(cmd *cobra.Command, status string, name string, i
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Name: %s\n", name)
 	fmt.Fprintf(cmd.OutOrStdout(), "Identity: %s\n", identityPath)
+	fmt.Fprintf(cmd.OutOrStdout(), "Encryption key algorithm: %s\n", result["encryption_key_algorithm"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption key ID: %s\n", result["encryption_key_id"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption public key: %s\n", result["encryption_public_key"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption fingerprint: %s\n", result["encryption_fingerprint"])
@@ -329,24 +339,29 @@ func writeWebTTYIdentityListOutput(cmd *cobra.Command, items []map[string]any) e
 		return nil
 	}
 	for _, item := range items {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s encryption=%s signing=%s\n", item["name"], item["encryption_key_id"], item["signing_key_id"])
+		fmt.Fprintf(cmd.OutOrStdout(), "%s encryption=%s signing=%s algorithm=%s\n", item["name"], item["encryption_key_id"], item["signing_key_id"], item["encryption_key_algorithm"])
 	}
 	return nil
 }
 
-func webTTYIdentityEntryOutput(name string, identityPath string, identity *webtty.WebTTYEndpointIdentity) map[string]any {
+func webTTYIdentityEntryOutput(name string, identityPath string, identity *webtty.WebTTYEndpointIdentity) (map[string]any, error) {
 	public := identity.Public()
-	return map[string]any{
-		"name":                   name,
-		"identity":               identityPath,
-		"encryption_key_id":      webtty.EncodeE2EKeyMaterial(public.EncryptionKeyID),
-		"encryption_public_key":  webtty.EncodeE2EKeyMaterial(public.EncryptionPublicKey),
-		"encryption_fingerprint": webTTYServerPublicKeyFingerprint(public.EncryptionPublicKey),
-		"signing_key_id":         webtty.EncodeE2EKeyMaterial(public.SigningKeyID),
-		"signing_public_key":     webtty.EncodeE2EKeyMaterial(public.SigningPublicKey),
-		"signing_fingerprint":    webTTYServerPublicKeyFingerprint(public.SigningPublicKey),
-		"endpoint_identity":      webtty.KnownServerEndpointIdentityString(public),
+	algorithm, err := webtty.WebTTYKeyAlgorithmForSuite(public.KeyEnvelopeSuite)
+	if err != nil {
+		return nil, err
 	}
+	return map[string]any{
+		"encryption_key_algorithm": algorithm,
+		"name":                     name,
+		"identity":                 identityPath,
+		"encryption_key_id":        webtty.EncodeE2EKeyMaterial(public.EncryptionKeyID),
+		"encryption_public_key":    webtty.EncodeE2EKeyMaterial(public.EncryptionPublicKey),
+		"encryption_fingerprint":   webTTYServerPublicKeyFingerprint(public.EncryptionPublicKey),
+		"signing_key_id":           webtty.EncodeE2EKeyMaterial(public.SigningKeyID),
+		"signing_public_key":       webtty.EncodeE2EKeyMaterial(public.SigningPublicKey),
+		"signing_fingerprint":      webTTYServerPublicKeyFingerprint(public.SigningPublicKey),
+		"endpoint_identity":        webtty.KnownServerEndpointIdentityString(public),
+	}, nil
 }
 
 func defaultNamedWebTTYIdentityDir() (string, error) {

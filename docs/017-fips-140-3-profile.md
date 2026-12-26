@@ -86,7 +86,8 @@ client-and-server FIPS deployment requires both a FIPS client artifact and the
 FIPS Enterprise Edition standalone Engine, each operated inside its documented
 profile and environment.
 
-The standard build accepts both the legacy and FIPS-compatible WebTTY suites.
+The standard build supports X25519, P-256 and the experimental
+[X-Wing profile](../webtty/README.md#encryption-formats) for explicit keys.
 The FIPS build accepts only
 `p256-hkdf-sha256-aes-256-gcm-random-nonce` paired with
 `aes-256-gcm-random-nonce`, and only on WebTransport. Suite negotiation,

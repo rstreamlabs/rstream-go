@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	WebTTYEndpointIdentityFileVersion     = 1
-	WebTTYEndpointIdentityCryptoSuite     = "webtty-endpoint-x25519-ecdsa-p256-v1"
-	WebTTYEndpointIdentityP256CryptoSuite = "webtty-endpoint-p256-hkdf-sha256-aes-256-gcm-random-nonce-ecdsa-p256-v1"
+	WebTTYEndpointIdentityFileVersion      = 1
+	WebTTYEndpointIdentityCryptoSuite      = "webtty-endpoint-x25519-ecdsa-p256-v1"
+	WebTTYEndpointIdentityXWingCryptoSuite = "webtty-endpoint-xwing-ecdsa-p256-v1"
+	WebTTYEndpointIdentityP256CryptoSuite  = "webtty-endpoint-p256-hkdf-sha256-aes-256-gcm-random-nonce-ecdsa-p256-v1"
 )
 
 type WebTTYSigningIdentity struct {
@@ -135,7 +136,7 @@ func DecodeWebTTYEndpointIdentityJSON(data []byte) (*WebTTYEndpointIdentity, err
 	if err != nil {
 		return nil, err
 	}
-	_, _, privateKeySize, err := e2eCurveParameters(suite)
+	_, _, privateKeySize, err := e2eKEMParameters(suite)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +347,7 @@ func validateEncodedE2EPublicMaterial(identity E2EIdentity, encodedKeyID string,
 	if err != nil {
 		return err
 	}
-	_, publicKeySize, _, err := e2eCurveParameters(identity.KeyEnvelopeSuite)
+	_, publicKeySize, _, err := e2eKEMParameters(identity.KeyEnvelopeSuite)
 	if err != nil {
 		return err
 	}
@@ -373,6 +374,8 @@ func webTTYEndpointIdentityCryptoSuiteForKeyEnvelopeSuite(suite KeyEnvelopeSuite
 	switch suite {
 	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
 		return WebTTYEndpointIdentityCryptoSuite, nil
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM:
+		return WebTTYEndpointIdentityXWingCryptoSuite, nil
 	case KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
 		return WebTTYEndpointIdentityP256CryptoSuite, nil
 	default:
@@ -385,6 +388,8 @@ func webTTYEndpointIdentityKeyEnvelopeSuite(cryptoSuite string) (KeyEnvelopeSuit
 	switch strings.TrimSpace(cryptoSuite) {
 	case WebTTYEndpointIdentityCryptoSuite:
 		suite = KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM
+	case WebTTYEndpointIdentityXWingCryptoSuite:
+		suite = KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM
 	case WebTTYEndpointIdentityP256CryptoSuite:
 		suite = KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce
 	default:

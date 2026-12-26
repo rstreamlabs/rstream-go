@@ -576,9 +576,14 @@ func TestWebTTYHandlerPayloadCryptoRoundTrip(t *testing.T) {
 }
 
 func TestWebTTYHandlerE2ERoundTripWebSocket(t *testing.T) {
+	testWebTTYRoundTripWebSocket(t, defaultE2EKeyEnvelopeSuite())
+}
+
+func testWebTTYRoundTripWebSocket(t *testing.T, suite KeyEnvelopeSuite) {
+	t.Helper()
 	zero := time.Duration(0)
 	required := true
-	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPair(t, "test/websocket")
+	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPairForSuite(t, "test/websocket", suite)
 	serverPublic := serverIdentity.Public()
 	handler := NewWebTTYHandler(testServerConfig(ServerConfig{
 		HeartbeatInterval:     &zero,
@@ -1005,9 +1010,14 @@ func TestWebTTYHandlerRequireSessionKeyGrantRejectsPlainOpen(t *testing.T) {
 }
 
 func TestWebTTYHandlerE2ERoundTripPlain(t *testing.T) {
+	testWebTTYRoundTripPlain(t, defaultE2EKeyEnvelopeSuite())
+}
+
+func testWebTTYRoundTripPlain(t *testing.T, suite KeyEnvelopeSuite) {
+	t.Helper()
 	zero := time.Duration(0)
 	required := true
-	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPair(t, "test/plain")
+	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPairForSuite(t, "test/plain", suite)
 	serverPublic := serverIdentity.Public()
 	handler := NewWebTTYHandler(testServerConfig(ServerConfig{
 		HeartbeatInterval:     &zero,
@@ -1270,9 +1280,14 @@ func TestWebTTYHandlerServesWebTransport(t *testing.T) {
 }
 
 func TestWebTTYHandlerE2ERoundTripWebTransport(t *testing.T) {
+	testWebTTYRoundTripWebTransport(t, defaultE2EKeyEnvelopeSuite())
+}
+
+func testWebTTYRoundTripWebTransport(t *testing.T, suite KeyEnvelopeSuite) {
+	t.Helper()
 	zero := time.Duration(0)
 	required := true
-	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPair(t, "test/webtransport")
+	serverIdentity, clientIdentity, clientCrypto := newTestE2ECryptoPairForSuite(t, "test/webtransport", suite)
 	serverPublic := serverIdentity.Public()
 	handler := NewWebTTYHandler(testServerConfig(ServerConfig{
 		HeartbeatInterval:     &zero,
@@ -1994,7 +2009,12 @@ func testServerConfig(cfg ServerConfig) *ServerConfig {
 
 func newTestE2ECryptoPair(t *testing.T, keyContext string) (*WebTTYEndpointIdentity, *WebTTYEndpointIdentity, *PayloadCrypto) {
 	t.Helper()
-	serverIdentity, err := GenerateWebTTYEndpointIdentity()
+	return newTestE2ECryptoPairForSuite(t, keyContext, defaultE2EKeyEnvelopeSuite())
+}
+
+func newTestE2ECryptoPairForSuite(t *testing.T, keyContext string, suite KeyEnvelopeSuite) (*WebTTYEndpointIdentity, *WebTTYEndpointIdentity, *PayloadCrypto) {
+	t.Helper()
+	serverIdentity, err := GenerateWebTTYEndpointIdentityForSuite(suite)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
 	}

@@ -21,6 +21,15 @@ Each host generates an endpoint identity. Exchange and verify only the
 public values. The server then checks the client's signature before opening
 a session.
 
+Choose the same encryption profile on both hosts. In this walkthrough,
+`--client-identity` makes the operator a recipient of the session key for
+replay. The server and operator each receive a separate envelope. The
+operator authenticates with a separate signing key.
+
+The commands below use the standard CLI's X25519 default. For experimental
+X-Wing support, add `--crypto-profile hybrid` to **both** `identity create`
+commands. Both hosts need a compatible standard build.
+
 On the server host, create its identity and print only the public endpoint value:
 
 ```sh
@@ -38,7 +47,14 @@ rstream webtty known-server add dev-shell \
   --client-identity client-laptop
 ```
 
-Replace the quoted placeholder with the public value printed on the server and verify it through your provisioning/trust channel. Transfer only the operator's public endpoint value back to the server:
+Replace the quoted placeholder with the public value printed on the server.
+Verify the value through your provisioning channel. To check the local
+profile, run `rstream webtty identity list` on each host. For hybrid keys,
+both entries should show `algorithm=webtty-xwing-hpke-v1`. Structured
+output exposes the same value as `encryption_key_algorithm`. This check
+identifies the local key and leaves remote identity verification to the pin.
+
+Transfer only the operator's public endpoint value back to the server:
 
 ```sh
 rstream webtty authorized-client add client-laptop --identity dev-shell \
@@ -57,6 +73,11 @@ with Engine access and the public server pin needs an authorized client
 identity to run a command. Check that a second client without that trust
 fails before opening a session. Keep private identity files on their owning
 hosts and stop the test server with Ctrl+C.
+
+To change the envelope suite, provision a new identity under a different
+name and verify its public value before updating the pin. A client cannot
+switch a hybrid session to a classical envelope. Keep any identity needed
+to read an earlier recording in protected storage.
 
 To provision FIPS-compatible endpoint keys with the standard CLI, add
 `--crypto-profile=fips-compatible` when creating both identities. A FIPS

@@ -13,7 +13,8 @@ import (
 
 func validateSupportedKeyEnvelopeSuite(suite KeyEnvelopeSuite) error {
 	switch suite {
-	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM,
+		KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
 		KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
 		return nil
 	default:

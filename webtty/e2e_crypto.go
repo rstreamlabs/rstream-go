@@ -20,16 +20,19 @@ import (
 )
 
 const (
-	E2EX25519PublicKeySize  = 32
-	E2EX25519PrivateKeySize = 32
-	E2EP256PublicKeySize    = 65
-	E2EP256PrivateKeySize   = 32
-	E2EPayloadKeySize       = 32
-	E2EPayloadKeyIDSize     = 16
-	e2eAESGCMNonceSize      = 12
-	e2eHPKEInfoDomain       = "rstream-webtty-e2e-key/v1"
-	e2ePayloadAADDomain     = "rstream-webtty-e2e-payload/v1"
-	e2eKeyIDDomain          = "rstream-webtty-e2e-key-id/v1"
+	E2EXWingPublicKeySize       = 1216
+	E2EXWingPrivateKeySize      = 32
+	E2EXWingEncapsulatedKeySize = 1120
+	E2EX25519PublicKeySize      = 32
+	E2EX25519PrivateKeySize     = 32
+	E2EP256PublicKeySize        = 65
+	E2EP256PrivateKeySize       = 32
+	E2EPayloadKeySize           = 32
+	E2EPayloadKeyIDSize         = 16
+	e2eAESGCMNonceSize          = 12
+	e2eHPKEInfoDomain           = "rstream-webtty-e2e-key/v1"
+	e2ePayloadAADDomain         = "rstream-webtty-e2e-payload/v1"
+	e2eKeyIDDomain              = "rstream-webtty-e2e-key-id/v1"
 )
 
 type E2EIdentity struct {
@@ -83,8 +86,7 @@ func GenerateE2EIdentity() (*E2EIdentity, error) {
 }
 
 // GenerateE2EIdentityForSuite creates an identity for an explicit WebTTY key
-// envelope suite. Standard builds support both suites; FIPS builds accept only
-// the P-256 suite.
+// envelope suite. FIPS builds accept only the P-256 suite.
 func GenerateE2EIdentityForSuite(suite KeyEnvelopeSuite) (*E2EIdentity, error) {
 	if err := requireFIPSWebTTYRuntime(); err != nil {
 		return nil, err
@@ -92,20 +94,24 @@ func GenerateE2EIdentityForSuite(suite KeyEnvelopeSuite) (*E2EIdentity, error) {
 	if err := validateProfileKeyEnvelopeSuite(suite); err != nil {
 		return nil, err
 	}
-	curve, _, _, err := e2eCurveParameters(suite)
+	kem, _, _, err := e2eKEMParameters(suite)
 	if err != nil {
 		return nil, err
 	}
-	privateKey, err := curve.GenerateKey(rand.Reader)
+	privateKey, err := kem.GenerateKey()
 	if err != nil {
 		return nil, fmt.Errorf("generate E2E key: %w", err)
+	}
+	raw, err := privateKey.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("serialize E2E key: %w", err)
 	}
 	publicKey := privateKey.PublicKey().Bytes()
 	return &E2EIdentity{
 		KeyEnvelopeSuite: suite,
 		KeyID:            E2EKeyID(publicKey),
 		PublicKey:        cloneBytes(publicKey),
-		PrivateKey:       cloneBytes(privateKey.Bytes()),
+		PrivateKey:       raw,
 	}, nil
 }
 
@@ -458,7 +464,7 @@ func validateE2ESuites(payloadSuite PayloadCipherSuite, keyEnvelopeSuite KeyEnve
 }
 
 func wrapE2EPayloadKey(payloadKey []byte, payloadSuite PayloadCipherSuite, payloadKeyID []byte, keyContext []byte, suite KeyEnvelopeSuite, recipient E2ERecipient) (KeyEnvelope, error) {
-	curve, publicKeySize, _, err := e2eCurveParameters(suite)
+	kem, publicKeySize, _, err := e2eKEMParameters(suite)
 	if err != nil {
 		return KeyEnvelope{}, err
 	}
@@ -482,7 +488,7 @@ func wrapE2EPayloadKey(payloadKey []byte, payloadSuite PayloadCipherSuite, paylo
 	if len(keyID) != E2EPayloadKeyIDSize {
 		return KeyEnvelope{}, fmt.Errorf("E2E recipient key id must be %d bytes", E2EPayloadKeyIDSize)
 	}
-	publicKey, err := curve.NewPublicKey(recipient.PublicKey)
+	publicKey, err := kem.NewPublicKey(recipient.PublicKey)
 	if err != nil {
 		return KeyEnvelope{}, fmt.Errorf("parse E2E recipient public key: %w", err)
 	}
@@ -497,7 +503,7 @@ func wrapE2EPayloadKey(payloadKey []byte, payloadSuite PayloadCipherSuite, paylo
 	}, nil
 }
 
-func unwrapE2EPayloadKey(envelope KeyEnvelope, payloadSuite PayloadCipherSuite, payloadKeyID []byte, keyContext []byte, suite KeyEnvelopeSuite, privateKey *ecdh.PrivateKey) ([]byte, error) {
+func unwrapE2EPayloadKey(envelope KeyEnvelope, payloadSuite PayloadCipherSuite, payloadKeyID []byte, keyContext []byte, suite KeyEnvelopeSuite, privateKey hpke.PrivateKey) ([]byte, error) {
 	payloadKey, err := openE2EKeyEnvelope(privateKey, suite, envelope.EncapsulatedKey, envelope.WrappedKey, e2eHPKEInfo(payloadSuite, payloadKeyID, keyContext, suite), e2eHPKEAAD(envelope.RecipientKeyID, payloadSuite, payloadKeyID, keyContext, suite))
 	if err != nil {
 		return nil, fmt.Errorf("unwrap E2E payload key: %w", err)
@@ -508,7 +514,7 @@ func unwrapE2EPayloadKey(envelope KeyEnvelope, payloadSuite PayloadCipherSuite, 
 	return payloadKey, nil
 }
 
-func e2eIdentityPrivateKey(identity E2EIdentity, suite KeyEnvelopeSuite) ([]byte, *ecdh.PrivateKey, error) {
+func e2eIdentityPrivateKey(identity E2EIdentity, suite KeyEnvelopeSuite) ([]byte, hpke.PrivateKey, error) {
 	identitySuite := identity.KeyEnvelopeSuite
 	if identitySuite == 0 {
 		identitySuite = defaultE2EKeyEnvelopeSuite()
@@ -516,16 +522,19 @@ func e2eIdentityPrivateKey(identity E2EIdentity, suite KeyEnvelopeSuite) ([]byte
 	if identitySuite != suite {
 		return nil, nil, fmt.Errorf("E2E identity suite %d does not match key envelope suite %d", identitySuite, suite)
 	}
-	curve, publicKeySize, privateKeySize, err := e2eCurveParameters(suite)
+	kem, publicKeySize, privateKeySize, err := e2eKEMParameters(suite)
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(identity.PrivateKey) != privateKeySize {
 		return nil, nil, fmt.Errorf("E2E identity private key must be %d bytes", privateKeySize)
 	}
-	privateKey, err := curve.NewPrivateKey(identity.PrivateKey)
+	privateKey, err := kem.NewPrivateKey(identity.PrivateKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse E2E identity private key: %w", err)
+	}
+	if suite == KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM && len(identity.PublicKey) != 0 && !bytes.Equal(identity.PublicKey, privateKey.PublicKey().Bytes()) {
+		return nil, nil, fmt.Errorf("E2E identity public key does not match private key")
 	}
 	keyID := cloneBytes(identity.KeyID)
 	if len(keyID) == 0 {
@@ -544,15 +553,17 @@ func e2eIdentityPrivateKey(identity E2EIdentity, suite KeyEnvelopeSuite) ([]byte
 	return keyID, privateKey, nil
 }
 
-func e2eCurveParameters(suite KeyEnvelopeSuite) (ecdh.Curve, int, int, error) {
+func e2eKEMParameters(suite KeyEnvelopeSuite) (hpke.KEM, int, int, error) {
 	if err := validateProfileKeyEnvelopeSuite(suite); err != nil {
 		return nil, 0, 0, err
 	}
 	switch suite {
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM:
+		return hpke.MLKEM768X25519(), E2EXWingPublicKeySize, E2EXWingPrivateKeySize, nil
 	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
-		return ecdh.X25519(), E2EX25519PublicKeySize, E2EX25519PrivateKeySize, nil
+		return hpke.DHKEM(ecdh.X25519()), E2EX25519PublicKeySize, E2EX25519PrivateKeySize, nil
 	case KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
-		return ecdh.P256(), E2EP256PublicKeySize, E2EP256PrivateKeySize, nil
+		return hpke.DHKEM(ecdh.P256()), E2EP256PublicKeySize, E2EP256PrivateKeySize, nil
 	default:
 		return nil, 0, 0, fmt.Errorf("unsupported E2E key envelope suite %d", suite)
 	}
@@ -563,7 +574,7 @@ func e2ePayloadSuiteForKeyEnvelopeSuite(suite KeyEnvelopeSuite) (PayloadCipherSu
 		return 0, err
 	}
 	switch suite {
-	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM, KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
 		return PayloadCipherSuiteAES256GCM, nil
 	case KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce:
 		return PayloadCipherSuiteAES256GCMRandomNonce, nil
@@ -600,6 +611,8 @@ func inferE2ERecipientSuite(recipients []E2ERecipient) (KeyEnvelopeSuite, error)
 func inferE2EKeyEnvelopeSuite(publicKey []byte) (KeyEnvelopeSuite, error) {
 	var suite KeyEnvelopeSuite
 	switch len(publicKey) {
+	case E2EXWingPublicKeySize:
+		suite = KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM
 	case E2EX25519PublicKeySize:
 		suite = KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM
 	case E2EP256PublicKeySize:
@@ -664,14 +677,10 @@ func openE2EPayload(aead cipher.AEAD, suite PayloadCipherSuite, nonce, ciphertex
 	}
 }
 
-func sealE2EKeyEnvelope(publicKey *ecdh.PublicKey, suite KeyEnvelopeSuite, info, aad, payloadKey []byte) ([]byte, []byte, error) {
+func sealE2EKeyEnvelope(publicKey hpke.PublicKey, suite KeyEnvelopeSuite, info, aad, payloadKey []byte) ([]byte, []byte, error) {
 	switch suite {
-	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
-		hpkePublicKey, err := hpke.NewDHKEMPublicKey(publicKey)
-		if err != nil {
-			return nil, nil, fmt.Errorf("create E2E HPKE public key: %w", err)
-		}
-		enc, sender, err := hpke.NewSender(hpkePublicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info)
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM, KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
+		enc, sender, err := hpke.NewSender(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info)
 		if err != nil {
 			return nil, nil, fmt.Errorf("create E2E HPKE sender: %w", err)
 		}
@@ -685,7 +694,11 @@ func sealE2EKeyEnvelope(publicKey *ecdh.PublicKey, suite KeyEnvelopeSuite, info,
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate E2E P-256 ephemeral key: %w", err)
 		}
-		sharedSecret, err := ephemeral.ECDH(publicKey)
+		peer, err := ecdh.P256().NewPublicKey(publicKey.Bytes())
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse E2E P-256 recipient key: %w", err)
+		}
+		sharedSecret, err := ephemeral.ECDH(peer)
 		if err != nil {
 			return nil, nil, fmt.Errorf("derive E2E P-256 shared secret: %w", err)
 		}
@@ -707,14 +720,10 @@ func sealE2EKeyEnvelope(publicKey *ecdh.PublicKey, suite KeyEnvelopeSuite, info,
 	}
 }
 
-func openE2EKeyEnvelope(privateKey *ecdh.PrivateKey, suite KeyEnvelopeSuite, encapsulatedKey, wrappedKey, info, aad []byte) ([]byte, error) {
+func openE2EKeyEnvelope(privateKey hpke.PrivateKey, suite KeyEnvelopeSuite, encapsulatedKey, wrappedKey, info, aad []byte) ([]byte, error) {
 	switch suite {
-	case KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
-		hpkePrivateKey, err := hpke.NewDHKEMPrivateKey(privateKey)
-		if err != nil {
-			return nil, fmt.Errorf("create E2E HPKE private key: %w", err)
-		}
-		recipient, err := hpke.NewRecipient(encapsulatedKey, hpkePrivateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info)
+	case KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM, KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM:
+		recipient, err := hpke.NewRecipient(encapsulatedKey, privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info)
 		if err != nil {
 			return nil, fmt.Errorf("create E2E HPKE recipient: %w", err)
 		}
@@ -724,7 +733,15 @@ func openE2EKeyEnvelope(privateKey *ecdh.PrivateKey, suite KeyEnvelopeSuite, enc
 		if err != nil {
 			return nil, fmt.Errorf("parse E2E P-256 ephemeral key: %w", err)
 		}
-		sharedSecret, err := privateKey.ECDH(ephemeral)
+		raw, err := privateKey.Bytes()
+		if err != nil {
+			return nil, fmt.Errorf("serialize E2E P-256 key: %w", err)
+		}
+		key, err := ecdh.P256().NewPrivateKey(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse E2E P-256 key: %w", err)
+		}
+		sharedSecret, err := key.ECDH(ephemeral)
 		if err != nil {
 			return nil, fmt.Errorf("derive E2E P-256 shared secret: %w", err)
 		}

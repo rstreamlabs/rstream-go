@@ -762,7 +762,7 @@ func webTTYWebTransportQUICConfig(tunneled bool) *quic.Config {
 }
 
 func generateWebTTYInternalWebTransportTLSConfig() (*tls.Config, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate WebTransport TLS key: %w", err)
 	}
@@ -1553,6 +1553,9 @@ func webTTYClientCryptoFromSources(ctx context.Context, e2eRequested bool, sourc
 		}
 	}
 	if endpointIdentity != nil && clientIdentityName != "" {
+		if expectedServerIdentity != nil && expectedServerIdentity.KeyEnvelopeSuite != endpointIdentity.Encryption.KeyEnvelopeSuite {
+			return webTTYClientCryptoConfig{}, fmt.Errorf("WebTTY client identity %q receives a session key for replay and must match the server's encryption profile. Create a new client identity with the same --crypto-profile and authorize its public key", clientIdentityName)
+		}
 		serverKeys, err = appendWebTTYE2EClientEndpointRecipient(serverKeys, *endpointIdentity)
 		if err != nil {
 			return webTTYClientCryptoConfig{}, err

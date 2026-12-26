@@ -806,7 +806,7 @@ func signedServerHelloForTest(t *testing.T, identity *WebTTYEndpointIdentity, tr
 		ServerNonce:           nonce,
 		AuthRequirement:       authRequirement,
 		PayloadSuites:         []PayloadCipherSuite{PayloadCipherSuiteAES256GCM},
-		KeyEnvelopeSuites:     []KeyEnvelopeSuite{KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM},
+		KeyEnvelopeSuites:     []KeyEnvelopeSuite{public.KeyEnvelopeSuite},
 		SignatureSuites:       []SignatureSuite{SignatureSuiteECDSAP256SHA256},
 	}
 	privateKey, err := ParseWebTTYSigningPrivateKey(identity.Signing.PrivateKey)
@@ -822,7 +822,7 @@ func signedServerHelloForTest(t *testing.T, identity *WebTTYEndpointIdentity, tr
 		SessionNonce:      cloneBytes(nonce),
 		ServerIdentity:    endpointIdentityPublicToProto(public),
 		PayloadSuites:     []pb.PayloadCipherSuite{pb.PayloadCipherSuite_PAYLOAD_CIPHER_SUITE_AES_256_GCM},
-		KeyEnvelopeSuites: []pb.KeyEnvelopeSuite{pb.KeyEnvelopeSuite_KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM},
+		KeyEnvelopeSuites: []pb.KeyEnvelopeSuite{pb.KeyEnvelopeSuite(public.KeyEnvelopeSuite)},
 		SignatureSuites:   []pb.SignatureSuite{pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256},
 		AuthRequirement:   pb.AuthRequirement(authRequirement),
 		WorkspaceId:       wrapperspb.String(workspaceID),
@@ -877,7 +877,12 @@ func TestBuildAttachMessage(t *testing.T) {
 }
 
 func TestBuildAttachMessageIncludesClientProof(t *testing.T) {
-	identity, err := GenerateWebTTYEndpointIdentity()
+	testAttachProofForSuite(t, defaultE2EKeyEnvelopeSuite())
+}
+
+func testAttachProofForSuite(t *testing.T, suite KeyEnvelopeSuite) {
+	t.Helper()
+	identity, err := GenerateWebTTYEndpointIdentityForSuite(suite)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -925,7 +930,7 @@ func TestBuildAttachMessageIncludesClientProof(t *testing.T) {
 		SessionID:            "session-1",
 		AuthRequirement:      AuthRequirementClientProof,
 		PayloadSuite:         PayloadCipherSuiteAES256GCM,
-		KeyEnvelopeSuite:     KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
+		KeyEnvelopeSuite:     suite,
 		AttachGrantHash:      HashWebTTYAttachGrant([]byte("grant")),
 		RequestedRole:        string(AttachRoleController),
 		ClientPrincipalID:    "device-1",

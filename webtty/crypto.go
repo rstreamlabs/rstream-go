@@ -32,6 +32,7 @@ type KeyEnvelopeSuite pb.KeyEnvelopeSuite
 const (
 	KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM        KeyEnvelopeSuite = KeyEnvelopeSuite(pb.KeyEnvelopeSuite_KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM)
 	KeyEnvelopeSuiteHPKEX25519HKDFSHA256ChaCha20Poly1305 KeyEnvelopeSuite = KeyEnvelopeSuite(pb.KeyEnvelopeSuite_KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305)
+	KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM         KeyEnvelopeSuite = KeyEnvelopeSuite(pb.KeyEnvelopeSuite_KEY_ENVELOPE_SUITE_HPKE_XWING_HKDF_SHA256_AES_256_GCM)
 	KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce   KeyEnvelopeSuite = KeyEnvelopeSuite(pb.KeyEnvelopeSuite_KEY_ENVELOPE_SUITE_P256_HKDF_SHA256_AES_256_GCM_RANDOM_NONCE)
 )
 

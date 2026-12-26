@@ -19,14 +19,31 @@ to the Engine address. For example, with `rstrm://shell` and an Engine at
 
 ## Encryption formats
 
-The Go helpers implement two profiles. Select a profile when creating identities; an existing identity is not silently converted.
+Select a profile when creating an identity. Existing identities keep their original suite.
 
 | Profile | Terminal payload suite | Session-key envelope suite | Availability |
 | --- | --- | --- | --- |
 | Standard default | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-x25519-hkdf-sha256-aes-256-gcm` | Standard build; X25519 encryption identity. |
+| `hybrid` | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-xwing-hkdf-sha256-aes-256-gcm` | Standard build with an X-Wing recipient identity. |
 | `fips-compatible` | `aes-256-gcm-random-nonce` | `p256-hkdf-sha256-aes-256-gcm-random-nonce` | Standard and FIPS builds; P-256 ECDH, HKDF-SHA256, internally generated nonces. |
 
-ChaCha20-Poly1305 identifiers are reserved, not selectable implementations; the helpers reject unsupported suites. A FIPS build accepts only the second profile over WebTransport. Protocol interoperability, including browser WebCrypto, does not attest a CMVP-validated deployment. See the [FIPS profile](../docs/017-fips-140-3-profile.md) for artifact and transport boundaries.
+For [explicit endpoint trust](../docs/webtty/001-server-trust.md#require-end-to-end-terminal-encryption),
+use `GenerateWebTTYEndpointIdentityForSuite(KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM)`
+to generate an experimental hybrid identity. The
+[HPKE hybrid specification](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)
+is still a draft. Test both endpoints and recording replay before upgrades.
+X-Wing combines ML-KEM-768 and X25519 in HPKE
+base mode with HKDF-SHA256 and AES-256-GCM. It uses a 1216-byte public
+key, a 32-byte private seed and a 1120-byte encapsulation. Keep the suite
+with the private seed when storing it. The length alone is ambiguous.
+
+The server signs its advertised suite. The client checks the pinned public
+identity and binds the grant to the selected suite. Every recipient of a
+session key must use the same suite. Terminal encryption uses AES-256-GCM
+and both endpoints still sign proofs with ECDSA P-256.
+
+ChaCha20-Poly1305 identifiers are reserved. A FIPS build accepts only
+`fips-compatible` over WebTransport. Protocol interoperability, including browser WebCrypto, does not attest a CMVP-validated deployment. See the [FIPS profile](../docs/017-fips-140-3-profile.md) for artifact and transport boundaries.
 
 Recorded E2E events expose both `key_context` and `key_context_raw`.
 `key_context` is for inspection and may be represented as JSON. Consumers that
