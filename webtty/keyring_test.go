@@ -211,7 +211,8 @@ func TestKeyringFileCompareAndSwap(t *testing.T) {
 		wg.Go(func() { results <- SaveKeyring(path, next, r.Fingerprint()) })
 	}
 	wg.Wait()
-	if (<-results == nil) == (<-results == nil) {
+	first, second := <-results, <-results
+	if (first == nil) == (second == nil) {
 		t.Fatal("expected exactly one accepted transition")
 	}
 	got, err := LoadKeyring(path)
