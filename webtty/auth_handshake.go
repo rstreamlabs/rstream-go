@@ -60,10 +60,11 @@ func endpointIdentityPublicToProto(identity WebTTYEndpointIdentityPublic) *pb.En
 	if suite == 0 {
 		suite, _ = inferE2EKeyEnvelopeSuite(identity.EncryptionPublicKey)
 	}
+	signature, _ := SigningSuite(identity.SigningPublicKey)
 	return &pb.EndpointIdentity{
 		SigningKeyId:        cloneBytes(identity.SigningKeyID),
 		SigningPublicKey:    cloneBytes(identity.SigningPublicKey),
-		SignatureSuite:      pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256,
+		SignatureSuite:      pb.SignatureSuite(signature),
 		EncryptionKeyId:     cloneBytes(identity.EncryptionKeyID),
 		EncryptionPublicKey: cloneBytes(identity.EncryptionPublicKey),
 		KeyEnvelopeSuite:    pb.KeyEnvelopeSuite(suite),
@@ -105,6 +106,10 @@ func (s *session) sendServerHelloIfConfigured() error {
 	if err != nil {
 		return err
 	}
+	signingSuite, err := SigningSuite(identity.SigningPublicKey)
+	if err != nil {
+		return err
+	}
 	serverKeyID := EncodeE2EKeyMaterial(identity.SigningKeyID)
 	s.mu.Lock()
 	if s.closed {
@@ -130,13 +135,9 @@ func (s *session) sendServerHelloIfConfigured() error {
 		AuthRequirement:       webTTYAuthRequirement(s.cfg),
 		PayloadSuites:         []PayloadCipherSuite{payloadSuite},
 		KeyEnvelopeSuites:     []KeyEnvelopeSuite{keyEnvelopeSuite},
-		SignatureSuites:       []SignatureSuite{SignatureSuiteECDSAP256SHA256},
+		SignatureSuites:       []SignatureSuite{signingSuite},
 	}
-	privateKey, err := ParseWebTTYSigningPrivateKey(s.cfg.EndpointIdentity.Signing.PrivateKey)
-	if err != nil {
-		return err
-	}
-	transcriptHash, signature, err := SignWebTTYServerProofTranscript(rand.Reader, privateKey, transcript)
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, s.cfg.EndpointIdentity.Signing, transcript.Hash())
 	if err != nil {
 		return err
 	}
@@ -146,14 +147,14 @@ func (s *session) sendServerHelloIfConfigured() error {
 		ServerIdentity:    endpointIdentityPublicToProto(identity),
 		PayloadSuites:     []pb.PayloadCipherSuite{pb.PayloadCipherSuite(payloadSuite)},
 		KeyEnvelopeSuites: []pb.KeyEnvelopeSuite{pb.KeyEnvelopeSuite(keyEnvelopeSuite)},
-		SignatureSuites:   []pb.SignatureSuite{pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256},
+		SignatureSuites:   []pb.SignatureSuite{pb.SignatureSuite(signingSuite)},
 		AuthRequirement:   pb.AuthRequirement(webTTYAuthRequirement(s.cfg)),
 		WorkspaceId:       webTTYStringValue(workspaceID),
 		ProjectId:         webTTYStringValue(projectID),
 		ServerId:          webTTYStringValue(serverID),
 		SessionId:         s.sessionID,
 		ServerProof: &pb.ServerProof{
-			SignatureSuite: pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256,
+			SignatureSuite: pb.SignatureSuite(signingSuite),
 			SigningKeyId:   cloneBytes(identity.SigningKeyID),
 			TranscriptHash: cloneBytes(transcriptHash),
 			Signature:      cloneBytes(signature),
@@ -172,7 +173,9 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 		return fmt.Errorf("WebTTY server endpoint identity is required when client proof is required")
 	}
 	proof := openCfg.ClientProof
-	if proof.SignatureSuite != pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256 {
+	serverSigning, err := SigningSuite(s.cfg.EndpointIdentity.Signing.PublicKey)
+	clientSigning, clientErr := SigningSuite(proof.SigningPublicKey)
+	if err != nil || clientErr != nil || clientSigning != serverSigning || proof.SignatureSuite != pb.SignatureSuite(clientSigning) {
 		return fmt.Errorf("%w: unsupported signature suite", errWebTTYClientProofInvalid)
 	}
 	serverIdentity := s.cfg.EndpointIdentity.Public()
@@ -258,7 +261,7 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 		}
 		return fmt.Errorf("%w: transcript hash does not match", errWebTTYClientProofInvalid)
 	}
-	if err := VerifyWebTTYClientProofTranscript(proof.SigningPublicKey, transcript, proof.Signature); err != nil {
+	if err := verifyIdentityDigest(proof.SigningPublicKey, expectedTranscriptHash, proof.Signature); err != nil {
 		return fmt.Errorf("%w: signature is invalid: %v", errWebTTYClientProofInvalid, err)
 	}
 	var authorizedPublicKey []byte
@@ -380,7 +383,7 @@ func (c *clientRuntime) verifyServerHello(hello *pb.ServerHello, transport WebTT
 	if !bytes.Equal(hello.ServerProof.TranscriptHash, transcript.Hash()) {
 		return fmt.Errorf("WebTTY server proof transcript hash does not match")
 	}
-	if err := VerifyWebTTYServerProofTranscript(actual.SigningPublicKey, transcript, hello.ServerProof.Signature); err != nil {
+	if err := verifyIdentityDigest(actual.SigningPublicKey, transcript.Hash(), hello.ServerProof.Signature); err != nil {
 		return fmt.Errorf("WebTTY server proof signature is invalid: %w", err)
 	}
 	return nil
@@ -408,11 +411,15 @@ func validateWebTTYServerHelloCrypto(hello *pb.ServerHello) error {
 	if len(hello.KeyEnvelopeSuites) != 1 || hello.KeyEnvelopeSuites[0] != pb.KeyEnvelopeSuite(keyEnvelopeSuite) {
 		return fmt.Errorf("WebTTY server does not advertise the required key envelope suite")
 	}
-	if len(hello.SignatureSuites) != 1 || hello.SignatureSuites[0] != pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256 {
-		return fmt.Errorf("WebTTY server does not advertise the required ECDSA P-256 signature suite")
+	signingSuite, err := SigningSuite(identity.SigningPublicKey)
+	if err != nil || identity.SignatureSuite != pb.SignatureSuite(signingSuite) || len(hello.SignatureSuites) != 1 || hello.SignatureSuites[0] != identity.SignatureSuite {
+		return fmt.Errorf("WebTTY server signature suite does not match the endpoint identity")
 	}
-	if hello.ServerProof == nil || hello.ServerProof.SignatureSuite != pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256 {
-		return fmt.Errorf("WebTTY server proof does not use ECDSA P-256")
+	if hello.ServerProof == nil || hello.ServerProof.SignatureSuite != identity.SignatureSuite || !bytes.Equal(hello.ServerProof.SigningKeyId, identity.SigningKeyId) || !bytes.Equal(identity.SigningKeyId, WebTTYSigningKeyID(identity.SigningPublicKey)) {
+		return fmt.Errorf("WebTTY server proof does not match its signing identity")
+	}
+	if len(hello.SessionNonce) != 32 || (hello.AuthRequirement != pb.AuthRequirement_AUTH_REQUIREMENT_NONE && hello.AuthRequirement != pb.AuthRequirement_AUTH_REQUIREMENT_CLIENT_PROOF) {
+		return fmt.Errorf("invalid WebTTY server challenge")
 	}
 	return nil
 }
@@ -430,6 +437,12 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 	serverIdentity := hello.GetServerIdentity()
 	if serverIdentity == nil {
 		return nil, fmt.Errorf("WebTTY server requires a client proof, but the server hello is missing server identity")
+	}
+	if serverIdentity.SignatureSuite != 0 {
+		expected, err := SigningSuite(c.cfg.EndpointIdentity.Signing.PublicKey)
+		if err != nil || serverIdentity.SignatureSuite != pb.SignatureSuite(expected) {
+			return nil, errSigningSuite
+		}
 	}
 	payloadSuite, keyEnvelopeSuite, err := webTTYProofSuites(openCfg.SessionKeyGrant, KeyEnvelopeSuite(serverIdentity.KeyEnvelopeSuite))
 	if err != nil {
@@ -468,11 +481,11 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 		IssuedAt:              issuedAt.Format(time.RFC3339),
 		ExpiresAt:             expiresAt.Format(time.RFC3339),
 	}
-	privateKey, err := ParseWebTTYSigningPrivateKey(c.cfg.EndpointIdentity.Signing.PrivateKey)
+	signingSuite, err := SigningSuite(c.cfg.EndpointIdentity.Signing.PublicKey)
 	if err != nil {
 		return nil, err
 	}
-	transcriptHash, signature, err := SignWebTTYClientProofTranscript(rand.Reader, privateKey, transcript)
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, transcript.Hash())
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +493,7 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 		PrincipalId:      webTTYStringValue(clientPrincipalID),
 		SigningKeyId:     cloneBytes(c.cfg.EndpointIdentity.Signing.KeyID),
 		SigningPublicKey: cloneBytes(c.cfg.EndpointIdentity.Signing.PublicKey),
-		SignatureSuite:   pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256,
+		SignatureSuite:   pb.SignatureSuite(signingSuite),
 		TranscriptHash:   transcriptHash,
 		Signature:        signature,
 		IssuedAt:         transcript.IssuedAt,
@@ -539,11 +552,11 @@ func (c *clientRuntime) clientProofForAttach(attachCfg *pb.Attach, transport Web
 		IssuedAt:             issuedAt.Format(time.RFC3339),
 		ExpiresAt:            expiresAt.Format(time.RFC3339),
 	}
-	privateKey, err := ParseWebTTYSigningPrivateKey(c.cfg.EndpointIdentity.Signing.PrivateKey)
+	signingSuite, err := SigningSuite(c.cfg.EndpointIdentity.Signing.PublicKey)
 	if err != nil {
 		return nil, err
 	}
-	transcriptHash, signature, err := SignWebTTYClientProofTranscript(rand.Reader, privateKey, transcript)
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, transcript.Hash())
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +564,7 @@ func (c *clientRuntime) clientProofForAttach(attachCfg *pb.Attach, transport Web
 		PrincipalId:      webTTYStringValue(clientPrincipalID),
 		SigningKeyId:     cloneBytes(c.cfg.EndpointIdentity.Signing.KeyID),
 		SigningPublicKey: cloneBytes(c.cfg.EndpointIdentity.Signing.PublicKey),
-		SignatureSuite:   pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256,
+		SignatureSuite:   pb.SignatureSuite(signingSuite),
 		TranscriptHash:   transcriptHash,
 		Signature:        signature,
 		IssuedAt:         transcript.IssuedAt,

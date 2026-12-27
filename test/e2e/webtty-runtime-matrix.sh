@@ -580,20 +580,22 @@ if [ "$PROFILE" = "full-direct" ]; then
   run_case "cpp-client/go-server/plain" cpp_client_text "go-server-plain" --uri="$go_cpp_plain_addr" --transport=plain -I -T -- /bin/sh -c "printf go-server-plain"
   run_case "cpp-client/go-server/plain/remote-exit-before-eof" cpp_client_remote_exit_before_eof "cpp-go-plain-early-exit" "$EARLY_EXIT_SIZE" --uri="$go_cpp_plain_addr" --transport=plain
 
-  for profile in hybrid fips-compatible; do
-    label=xwing
-    if [ "$profile" = fips-compatible ]; then
-      label=p256
-    fi
+  for label in xwing p256 composite; do
+    profile=hybrid
+    signature=ecdsa-p256-sha256
+    case "$label" in
+      p256) profile=fips-compatible ;;
+      composite) signature=mldsa65-ecdsa-p384-sha512 ;;
+    esac
     profile_client="$TMP_DIR/$label-client.identity.json"
-    "$RSTREAM" webtty identity create --identity-file "$profile_client" --crypto-profile "$profile" >/dev/null
+    "$RSTREAM" webtty identity create --identity-file "$profile_client" --crypto-profile "$profile" --signature "$signature" >/dev/null
     profile_authorized=$(authorized_client_from_identity "$profile_client")
     profile_ring="$TMP_DIR/$label-client.keyring.json"
     "$RSTREAM" webtty identity keyring import --source "$profile_client" --file "$profile_ring" --valid-for 1h >/dev/null
     for native in go cpp; do
       profile_addr="127.0.0.1:$(reserve_port)"
       profile_server="$TMP_DIR/$label-$native.identity.json"
-      "$RSTREAM" webtty identity create --identity-file "$profile_server" --crypto-profile "$profile" >/dev/null
+      "$RSTREAM" webtty identity create --identity-file "$profile_server" --crypto-profile "$profile" --signature "$signature" >/dev/null
       profile_known=$(known_server_from_identity "$profile_server")
       if [ "$native" = go ]; then
         start_go_server "$label-go" --listen "$profile_addr" --allow-unauthenticated --e2e --identity-file "$profile_server" --authorized-client-key "$profile_authorized"

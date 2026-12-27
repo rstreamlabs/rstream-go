@@ -33,7 +33,8 @@ const (
 type SignatureSuite pb.SignatureSuite
 
 const (
-	SignatureSuiteECDSAP256SHA256 SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256)
+	SignatureSuiteECDSAP256SHA256        SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256)
+	SignatureSuiteMLDSA65ECDSAP384SHA512 SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_MLDSA65_ECDSA_P384_SHA512)
 )
 
 type AuthRequirement pb.AuthRequirement
@@ -209,7 +210,7 @@ func SignWebTTYClientProofTranscript(random io.Reader, privateKey *ecdsa.Private
 }
 
 func VerifyWebTTYClientProofTranscript(publicKeyDER []byte, transcript ClientProofTranscript, signature []byte) error {
-	return verifyWebTTYProofTranscript(publicKeyDER, transcript.Hash(), signature)
+	return verifyIdentityDigest(publicKeyDER, transcript.Hash(), signature)
 }
 
 func SignWebTTYServerProofTranscript(random io.Reader, privateKey *ecdsa.PrivateKey, transcript ServerProofTranscript) ([]byte, []byte, error) {
@@ -217,7 +218,7 @@ func SignWebTTYServerProofTranscript(random io.Reader, privateKey *ecdsa.Private
 }
 
 func VerifyWebTTYServerProofTranscript(publicKeyDER []byte, transcript ServerProofTranscript, signature []byte) error {
-	return verifyWebTTYProofTranscript(publicKeyDER, transcript.Hash(), signature)
+	return verifyIdentityDigest(publicKeyDER, transcript.Hash(), signature)
 }
 
 func HashWebTTYConfig(config *pb.Config) ([]byte, error) {

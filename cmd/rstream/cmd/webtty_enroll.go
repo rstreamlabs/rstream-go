@@ -557,7 +557,7 @@ func loadWebTTYServerEnrollmentFile(path string) (*webTTYServerEnrollmentFile, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err := webtty.ParseWebTTYSigningPublicKey(signingPublicKey); err != nil {
+	if _, err := webtty.SigningSuite(signingPublicKey); err != nil {
 		return nil, fmt.Errorf("WebTTY server signing public key is invalid: %w", err)
 	}
 	if !bytes.Equal(signingKeyID, webtty.WebTTYSigningKeyID(signingPublicKey)) {

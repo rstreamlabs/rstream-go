@@ -3,7 +3,6 @@
 package webtty
 
 import (
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,11 +14,12 @@ import (
 )
 
 const (
-	WebTTYServerAdmissionVersion      = 1
-	WebTTYServerAdmissionSuite        = "webtty-server-admission-ecdsa-p256-sha256-v1"
-	WebTTYServerAdmissionDomain       = "rstream-webtty-server-admission-v1"
-	webTTYServerAdmissionLabelsDomain = "rstream-webtty-server-admission-labels-v1"
-	webTTYServerAdmissionTTL          = 90 * time.Second
+	WebTTYServerAdmissionVersion        = 1
+	WebTTYServerAdmissionCompositeSuite = "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1"
+	WebTTYServerAdmissionSuite          = "webtty-server-admission-ecdsa-p256-sha256-v1"
+	WebTTYServerAdmissionDomain         = "rstream-webtty-server-admission-v1"
+	webTTYServerAdmissionLabelsDomain   = "rstream-webtty-server-admission-labels-v1"
+	webTTYServerAdmissionTTL            = 90 * time.Second
 )
 
 type WebTTYServerAdmissionProofParams struct {
@@ -53,7 +53,7 @@ func NewWebTTYServerAdmissionProofLabel(identity *WebTTYEndpointIdentity, params
 	if identity == nil {
 		return "", fmt.Errorf("WebTTY server admission identity is required")
 	}
-	privateKey, err := ParseWebTTYSigningPrivateKey(identity.Signing.PrivateKey)
+	suite, err := SigningSuite(identity.Signing.PublicKey)
 	if err != nil {
 		return "", err
 	}
@@ -83,10 +83,13 @@ func NewWebTTYServerAdmissionProofLabel(identity *WebTTYEndpointIdentity, params
 		ExpiresAt:      now.Add(webTTYServerAdmissionTTL).Format(time.RFC3339Nano),
 		Nonce:          EncodeE2EKeyMaterial(nonce),
 	}
+	if suite == SignatureSuiteMLDSA65ECDSAP384SHA512 {
+		proof.Suite = WebTTYServerAdmissionCompositeSuite
+	}
 	if err := validateWebTTYServerAdmissionProofForSigning(proof); err != nil {
 		return "", err
 	}
-	signature, err := signWebTTYServerAdmissionProof(privateKey, proof, random)
+	signature, err := signWebTTYServerAdmissionProof(identity.Signing, proof, random)
 	if err != nil {
 		return "", err
 	}
@@ -141,9 +144,9 @@ func appendWebTTYServerAdmissionString(dst []byte, value string) []byte {
 	return appendLengthPrefixed(dst, []byte(value))
 }
 
-func signWebTTYServerAdmissionProof(privateKey *ecdsa.PrivateKey, proof *WebTTYServerAdmissionProof, random io.Reader) ([]byte, error) {
+func signWebTTYServerAdmissionProof(signing WebTTYSigningIdentity, proof *WebTTYServerAdmissionProof, random io.Reader) ([]byte, error) {
 	hash := sha256.Sum256(WebTTYServerAdmissionTranscript(proof))
-	signature, err := ecdsa.SignASN1(random, privateKey, hash[:])
+	_, signature, err := signIdentityDigest(random, signing, hash[:])
 	if err != nil {
 		return nil, fmt.Errorf("sign WebTTY server admission proof: %w", err)
 	}

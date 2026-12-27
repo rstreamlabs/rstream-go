@@ -12,9 +12,12 @@ import (
 type CryptoSuiteID uint32
 
 const (
-	CryptoSuiteX25519P256 CryptoSuiteID = 1
-	CryptoSuiteP256P256   CryptoSuiteID = 2
-	CryptoSuiteXWingP256  CryptoSuiteID = 3
+	CryptoSuiteX25519P256      CryptoSuiteID = 1
+	CryptoSuiteP256P256        CryptoSuiteID = 2
+	CryptoSuiteXWingP256       CryptoSuiteID = 3
+	CryptoSuiteXWingComposite  CryptoSuiteID = 4
+	CryptoSuiteX25519Composite CryptoSuiteID = 5
+	CryptoSuiteP256Composite   CryptoSuiteID = 6
 )
 
 // CryptoSuite describes one entry in the WebTTY suite catalogue.
@@ -31,6 +34,27 @@ type CryptoSuite struct {
 // does not imply that a key is provisioned or a build supports the suite.
 func CryptoSuites() []CryptoSuite {
 	return []CryptoSuite{
+		{
+			ID:                CryptoSuiteXWingComposite,
+			KeyEnvelope:       KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM,
+			Signature:         SignatureSuiteMLDSA65ECDSAP384SHA512,
+			Payload:           PayloadCipherSuiteAES256GCM,
+			HybridKeyExchange: true, HybridAuthentication: true,
+		},
+		{
+			ID:                   CryptoSuiteX25519Composite,
+			KeyEnvelope:          KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
+			Signature:            SignatureSuiteMLDSA65ECDSAP384SHA512,
+			Payload:              PayloadCipherSuiteAES256GCM,
+			HybridAuthentication: true,
+		},
+		{
+			ID:                   CryptoSuiteP256Composite,
+			KeyEnvelope:          KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce,
+			Signature:            SignatureSuiteMLDSA65ECDSAP384SHA512,
+			Payload:              PayloadCipherSuiteAES256GCMRandomNonce,
+			HybridAuthentication: true,
+		},
 		{
 			ID:                CryptoSuiteXWingP256,
 			KeyEnvelope:       KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM,
@@ -154,7 +178,7 @@ func SelectCryptoSuite(server, client []CryptoSuiteID, policies ...CryptoPolicy)
 	var selected CryptoSuite
 	for _, id := range server {
 		s, _ := lookupCryptoSuite(id)
-		if !slices.Contains(client, id) || validateProfileKeyEnvelopeSuite(s.KeyEnvelope) != nil {
+		if !slices.Contains(client, id) || validateProfileKeyEnvelopeSuite(s.KeyEnvelope) != nil || !supportedSignatureSuite(s.Signature) {
 			continue
 		}
 		if slices.ContainsFunc(policies, func(p CryptoPolicy) bool { return !p.allows(s) }) {

@@ -30,6 +30,13 @@ The commands below use the standard CLI's X25519 default. For experimental
 X-Wing support, add `--crypto-profile hybrid` to **both** `identity create`
 commands. Both hosts need a compatible standard build.
 
+To authenticate both peers with composite signatures, also pass
+`--signature mldsa65-ecdsa-p384-sha512` on each host. Each proof requires
+both an ML-DSA-65 signature and an ECDSA P-384 signature. Select
+`--signature ecdsa-p256-sha256` for compatibility with a classical peer.
+Run `identity show` to check each algorithm before distributing the
+public values.
+
 On the server host, create its identity and print only the public endpoint value:
 
 ```sh
@@ -297,6 +304,12 @@ For a fresh enrollment, use `create` with the same options except
 verifier. The [Go keyring API](../../webtty/README.md#identity-history-and-recording-access)
 checks continuity. A local file change cannot revoke a remote permission,
 remove an old trust entry or erase a previously delivered decryption key.
+Use `--signing mldsa65-ecdsa-p384-sha512,ecdsa-p256-sha256` on `keyring
+create` or `keyring rotate` to include a separate compatibility key.
+Only the primary signer can authorize a rotation or revocation. Omitting
+`--signing` on rotation preserves the choice of algorithms and creates
+fresh signing keys.
+
 After expiry or loss of the current signer, use a fresh enrollment.
 
 ## Local trust files

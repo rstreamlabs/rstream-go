@@ -793,7 +793,11 @@ func TestVerifyServerHelloRejectsTamperedTranscript(t *testing.T) {
 func signedServerHelloForTest(t *testing.T, identity *WebTTYEndpointIdentity, transport WebTTYTransport, workspaceID, projectID, serverID, sessionID string, authRequirement AuthRequirement) *pb.ServerHello {
 	t.Helper()
 	public := identity.Public()
-	nonce := []byte("server-nonce")
+	suite, err := SigningSuite(identity.Signing.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := bytes.Repeat([]byte{0x4e}, 32)
 	transcript := ServerProofTranscript{
 		ProtocolVersion:       ProtocolVersionWebTTY1,
 		Transport:             string(transport),
@@ -807,13 +811,9 @@ func signedServerHelloForTest(t *testing.T, identity *WebTTYEndpointIdentity, tr
 		AuthRequirement:       authRequirement,
 		PayloadSuites:         []PayloadCipherSuite{PayloadCipherSuiteAES256GCM},
 		KeyEnvelopeSuites:     []KeyEnvelopeSuite{public.KeyEnvelopeSuite},
-		SignatureSuites:       []SignatureSuite{SignatureSuiteECDSAP256SHA256},
+		SignatureSuites:       []SignatureSuite{suite},
 	}
-	privateKey, err := ParseWebTTYSigningPrivateKey(identity.Signing.PrivateKey)
-	if err != nil {
-		t.Fatalf("ParseWebTTYSigningPrivateKey() error = %v", err)
-	}
-	transcriptHash, signature, err := SignWebTTYServerProofTranscript(rand.Reader, privateKey, transcript)
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, identity.Signing, transcript.Hash())
 	if err != nil {
 		t.Fatalf("SignWebTTYServerProofTranscript() error = %v", err)
 	}
@@ -823,14 +823,14 @@ func signedServerHelloForTest(t *testing.T, identity *WebTTYEndpointIdentity, tr
 		ServerIdentity:    endpointIdentityPublicToProto(public),
 		PayloadSuites:     []pb.PayloadCipherSuite{pb.PayloadCipherSuite_PAYLOAD_CIPHER_SUITE_AES_256_GCM},
 		KeyEnvelopeSuites: []pb.KeyEnvelopeSuite{pb.KeyEnvelopeSuite(public.KeyEnvelopeSuite)},
-		SignatureSuites:   []pb.SignatureSuite{pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256},
+		SignatureSuites:   []pb.SignatureSuite{pb.SignatureSuite(suite)},
 		AuthRequirement:   pb.AuthRequirement(authRequirement),
 		WorkspaceId:       wrapperspb.String(workspaceID),
 		ProjectId:         wrapperspb.String(projectID),
 		ServerId:          wrapperspb.String(serverID),
 		SessionId:         sessionID,
 		ServerProof: &pb.ServerProof{
-			SignatureSuite: pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256,
+			SignatureSuite: pb.SignatureSuite(suite),
 			SigningKeyId:   cloneBytes(public.SigningKeyID),
 			TranscriptHash: cloneBytes(transcriptHash),
 			Signature:      cloneBytes(signature),
@@ -886,6 +886,11 @@ func testAttachProofForSuite(t *testing.T, suite KeyEnvelopeSuite) {
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
+	testAttachProofForIdentity(t, identity, suite)
+}
+
+func testAttachProofForIdentity(t *testing.T, identity *WebTTYEndpointIdentity, suite KeyEnvelopeSuite) {
+	t.Helper()
 	credential := []byte("workspace-credential")
 	runtime := &clientRuntime{cfg: &ClientConfig{
 		EndpointIdentity:  identity,

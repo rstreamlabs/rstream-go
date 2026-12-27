@@ -206,3 +206,39 @@ func TestWebTTYInternalWebTransportP384Certificate(t *testing.T) {
 		t.Fatalf("unexpected key selection outside WebTransport over rstream: %v", err)
 	}
 }
+
+func TestWebTTYExplicitSignatureChoice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "endpoint.json")
+	var output bytes.Buffer
+	cmd := newTestWebTTYIdentityCreateCommand(&output)
+	cmd.Flags().String("crypto-profile", "hybrid", "")
+	cmd.Flags().String("signature", "", "")
+	if err := cmd.Flags().Set("identity-file", path); err != nil {
+		t.Fatal(err)
+	}
+	set := func(name, value string) {
+		t.Helper()
+		if err := cmd.Flags().Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("signature", "mldsa65-ecdsa-p384-sha512")
+	set("crypto-profile", "fips-compatible")
+	if runWebTTYIdentityCreate(cmd) == nil {
+		t.Fatal("accepted a hybrid signer for fips-compatible")
+	}
+	set("crypto-profile", "hybrid")
+	if err := runWebTTYIdentityCreate(cmd); err != nil || !strings.Contains(output.String(), "Signing key algorithm: mldsa65-ecdsa-p384-sha512") {
+		t.Fatalf("create hybrid: %v", err)
+	}
+	for _, value := range []string{"ecdsa-p256-sha256", "unsupported", ""} {
+		set("signature", value)
+		if runWebTTYIdentityCreate(cmd) == nil {
+			t.Fatalf("accepted %q for existing composite identity", value)
+		}
+	}
+	set("signature", "mldsa65-ecdsa-p384-sha512")
+	if err := runWebTTYIdentityCreate(cmd); err != nil {
+		t.Fatal(err)
+	}
+}

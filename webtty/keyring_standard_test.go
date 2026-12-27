@@ -79,3 +79,14 @@ func TestKeyringJavaScriptRevocation(t *testing.T) {
 		t.Fatal("JavaScript public keyring revocation mismatch")
 	}
 }
+
+func TestCompositeJavaScriptKeyring(t *testing.T) {
+	data, err := os.ReadFile("testdata/hybrid-js.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := ParsePublicKeyring(data)
+	if err != nil || ring.Generation() != 2 || ring.Active(time.Unix(1910000060, 0)) {
+		t.Fatalf("invalid JavaScript revocation: %v", err)
+	}
+}

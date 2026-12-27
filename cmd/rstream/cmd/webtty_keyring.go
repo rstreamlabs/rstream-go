@@ -31,6 +31,7 @@ func newWebTTYKeyringCommand() *cobra.Command {
 		cmd.Flags().String("file", "", "private keyring file")
 		switch op.name {
 		case "create", "rotate":
+			cmd.Flags().StringSlice("signing", nil, "signing algorithms, primary first (mldsa65-ecdsa-p384-sha512, ecdsa-p256-sha256)")
 			cmd.Flags().StringSlice("encryption", nil, "encryption key algorithms for the new generation")
 		case "import":
 			cmd.Flags().String("source", "", "existing private endpoint identity file")
@@ -112,6 +113,19 @@ func newWebTTYKeyringRevision(cmd *cobra.Command, current *webtty.Keyring, now t
 			return nil, err
 		}
 		return webtty.ImportKeyring(*identity, options.Usage, options.NotBefore, options.NotAfter)
+	}
+	if cmd.Flags().Changed("signing") {
+		signing, err := cmd.Flags().GetStringSlice("signing")
+		if err != nil || len(signing) == 0 {
+			return nil, errors.New("--signing must specify at least one signing algorithm")
+		}
+		for _, algorithm := range signing {
+			signature, err := webTTYSignatureAlgorithm(algorithm)
+			if err != nil {
+				return nil, err
+			}
+			options.Signing = append(options.Signing, signature)
+		}
 	}
 	algorithms, _ := cmd.Flags().GetStringSlice("encryption")
 	if len(algorithms) == 0 {

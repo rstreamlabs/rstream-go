@@ -625,8 +625,6 @@ func testWebTTYRoundTripWebSocket(t *testing.T, suite KeyEnvelopeSuite) {
 }
 
 func TestWebTTYHandlerMutualAuthAcceptsAuthorizedClient(t *testing.T) {
-	zero := time.Duration(0)
-	required := true
 	serverIdentity, err := GenerateWebTTYEndpointIdentity()
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
@@ -635,8 +633,21 @@ func TestWebTTYHandlerMutualAuthAcceptsAuthorizedClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(client) error = %v", err)
 	}
+	testMutualAuthSession(t, serverIdentity, clientIdentity)
+}
+
+func testMutualAuthSession(t *testing.T, serverIdentity, clientIdentity *WebTTYEndpointIdentity) {
+	t.Helper()
+	zero := time.Duration(0)
+	required := true
+	payloadSuite, err := e2ePayloadSuiteForKeyEnvelopeSuite(serverIdentity.Encryption.KeyEnvelopeSuite)
+	if err != nil {
+		t.Fatal(err)
+	}
 	clientCrypto, err := NewE2EClientPayloadCrypto(E2EPayloadCryptoConfig{
-		KeyContext: []byte("test/mutual-auth"),
+		PayloadSuite:     payloadSuite,
+		KeyEnvelopeSuite: serverIdentity.Encryption.KeyEnvelopeSuite,
+		KeyContext:       []byte("test/mutual-auth"),
 		Recipients: []E2ERecipient{{
 			KeyID:     serverIdentity.Encryption.KeyID,
 			PublicKey: serverIdentity.Encryption.PublicKey,
