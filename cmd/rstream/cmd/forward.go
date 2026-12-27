@@ -111,10 +111,12 @@ func (e statusReportedError) Unwrap() error {
 }
 
 var forwardCmd = &cobra.Command{
-	GroupID:      "common",
-	Use:          "forward [[host:]port]",
-	Short:        "Forward traffic through rstream tunnel",
-	Example:      `  rstream forward 8080`,
+	GroupID: "common",
+	Use:     "forward [[host:]port]",
+	Short:   "Forward traffic through rstream tunnel",
+	Example: `  rstream forward 8080
+  rstream forward 3000 --http --guest-email alex@example.org
+  rstream forward 3000 --http --guest-github-org atelier`,
 	Args:         cobra.MaximumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -208,6 +210,8 @@ func addForwardFlags(cmd *cobra.Command) {
 	cmd.Flags().String("http-version", "", "HTTP version (http/1.1, h2c, h3)")
 	cmd.Flags().Bool("upstream-tls", false, "use TLS for the upstream side")
 	cmd.Flags().Bool("datagram-guaranteed-delivery", false, "require reliable delivery for datagram tunnels")
+	addGuestFlags(cmd)
+	cmd.Flags().String("guest-policy-file", "", "read the complete guest policy from a YAML file, or - for stdin")
 	cmd.Flags().Bool("token-auth", false, "enable token-based HTTP authentication")
 	cmd.Flags().Bool("rstream-auth", false, "require rstream account authentication (HTTP only)")
 	cmd.Flags().Bool("challenge-mode", false, "require an interactive challenge before access (HTTP only)")

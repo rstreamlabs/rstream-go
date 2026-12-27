@@ -168,6 +168,7 @@ func toTunnelProperties(msg *pb.TunnelProperties) TunnelProperties {
 		UpstreamTLS:                boolPtrFromPbValue(msg.UpstreamTls),
 		DatagramGuaranteedDelivery: boolPtrFromPbValue(msg.DatagramGuaranteedDelivery),
 		AllowCrossRegionRouting:    boolPtrFromPbValue(msg.AllowCrossRegionRouting),
+		GuestAuth:                  stringPtrFromPbValue(msg.GuestAuth),
 		TokenAuth:                  boolPtrFromPbValue(msg.TokenAuth),
 		RstreamAuth:                boolPtrFromPbValue(msg.RstreamAuth),
 		ChallengeMode:              boolPtrFromPbValue(msg.ChallengeMode),

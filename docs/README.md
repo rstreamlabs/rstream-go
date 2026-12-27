@@ -31,6 +31,7 @@ with [editions and plans](https://rstream.io/docs/support/editions) or
 | [WebTTY](009-webtty.md) | Run a remote command, then configure terminal access and trust. |
 | [Webhooks](010-webhooks.md) | Choose live events or durable delivery and test a receiver. |
 | [MCP](011-mcp.md) | Connect an AI client and choose the appropriate authorization boundary. |
+| [Guest access](022-guest-access.md) | Publish an HTTPS preview or read-only file share for visitors without accounts. |
 | [Interactive inventory](012-cli-ui.md) | Inspect clients, tunnels and WebTTY servers in a terminal. |
 
 ## Advanced configuration and diagnosis

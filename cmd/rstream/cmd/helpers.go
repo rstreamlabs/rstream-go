@@ -141,6 +141,9 @@ func newTunnelPropertiesFromFlags(cmd *cobra.Command) (*rstream.TunnelProperties
 			props.Protocol = rstream.ProtocolPtr(rstream.Protocol(name))
 		}
 	}
+	if err := applyGuestFlags(cmd, &props, ""); err != nil {
+		return nil, err
+	}
 	resolved, err := tunnelconfig.Resolve(props)
 	if err != nil {
 		return nil, err

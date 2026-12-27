@@ -2,10 +2,10 @@
   "version": 1,
   "contractVersion": 1,
   "source": "rstream-nextjs/tools/build/generate-files-browser.tsx",
-  "sourceSHA256": "2665ae0635ac989f7b8d742935abe05511051f378a636b9116cc96956d7ab053",
-  "htmlSHA256": "dda84a5f0e7202b58eff144e464483dcaf4b5a913c7b46cd553d2c75d276332b",
-  "htmlBytes": 590625,
-  "gzipBytes": 142890,
-  "scriptSHA256": "D4+xof9OiA70q9bZJzuqjJ5nbcxrexERWGYaau2NPyo=",
-  "styleSHA256": "9dhV5GRwIHwVw2Qh4xoFRRi1DQ4cNINjNbNlS7h1vFI="
+  "sourceSHA256": "9add6977ec383fac45a351ebd7b0e74599af028d3c92128b24890e7911308883",
+  "htmlSHA256": "587ac9bcce93344773a745fffe2abf60457402457e2c21b9856a43b1e3eefaf9",
+  "htmlBytes": 593863,
+  "gzipBytes": 143700,
+  "scriptSHA256": "tatkx2wNtPuGtFzYY3/inVZbeft+vK4YQRo17mbN2Gg=",
+  "styleSHA256": "rzm9aZPMXsaPrDTtDXpyJx9lb5Dnf6J4WgsA4UzCiSM="
 }

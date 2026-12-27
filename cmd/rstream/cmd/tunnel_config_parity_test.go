@@ -20,6 +20,10 @@ import (
 
 func TestForwardOptionsCoverRunYAML(t *testing.T) {
 	mappings := map[string]string{
+		"guest-email": "http.auth.guest.emails", "guest-email-domain": "http.auth.guest.emailDomains",
+		"guest-google-workspace": "http.auth.guest.googleWorkspace", "guest-github-org": "http.auth.guest.githubOrg",
+		"guest-microsoft-tenant": "http.auth.guest.microsoftTenant", "guest-password-file": "http.auth.guest.passwordFile",
+		"guest-until": "http.auth.guest.until", "guest-policy-file": "http.auth.guest.policyFile",
 		"cors-allow-origin": "http.cors.allowedOrigins", "cors-allow-method": "http.cors.allowedMethods", "cors-allow-header": "http.cors.allowedHeaders", "cors-expose-header": "http.cors.exposedHeaders", "cors-allow-credentials": "http.cors.allowCredentials", "cors-max-age": "http.cors.maxAge",
 		"publish": "publish", "no-publish": "publish", "bytestream": "type", "datagram": "type",
 		"tls": "protocol", "tcp": "protocol", "dtls": "protocol", "quic": "protocol", "http": "protocol",
@@ -30,6 +34,7 @@ func TestForwardOptionsCoverRunYAML(t *testing.T) {
 		"datagram-guaranteed-delivery": "datagramGuaranteedDelivery", "token-auth": "http.auth.token", "rstream-auth": "http.auth.rstream", "challenge-mode": "http.gate.challenge",
 	}
 	exclusions := map[string]string{
+		"guest-password":    "interactive guest prompt, unattended configurations use passwordFile",
 		"new-process-group": "process ownership of this forward invocation; run's supervisor owns its tunnels",
 		"name":              "run entry name", "output": "interactive rendering only", "retry": "run reconciles desired state", "no-retry": "run reconciles desired state", "retry-interval": "run reconciliation interval is command-wide",
 	}
@@ -67,6 +72,13 @@ func TestTunnelConfigurationEquivalentSources(t *testing.T) {
 		want    rstream.TunnelProperties
 		wantErr string
 	}{
+		{
+			name:   "Guest organization",
+			flags:  []string{"--http", "--publish", "--guest-github-org", "atelier", "--token-auth"},
+			yaml:   "publish: true\nprotocol: http\nhttp: {auth: {token: true, guest: {githubOrg: atelier}}}",
+			docker: map[string]string{"publish": "true", "protocol": "http", "http.auth.token": "true", "http.auth.guest.github-org": "atelier"},
+			want:   rstream.TunnelProperties{Protocol: rstream.ProtocolPtr(rstream.ProtocolHTTP), Publish: rstream.BoolPtr(true), Guest: &rstream.GuestAccess{GitHubOrg: "atelier"}, TokenAuth: rstream.BoolPtr(true)},
+		},
 		{
 			name:  "HTTP and TLS complete surface",
 			flags: []string{"--http", "--publish", "--bytestream", "--host=app.example.com", "--http-version=h2c", "--upstream-tls=false", "--token-auth", "--rstream-auth=false", "--challenge-mode", "--mtls", "--tls-mode=terminated", "--tls-min-version=tls1.3", "--tls-alpn=h2,http/1.1", "--tls-ciphers=TLS_AES_128_GCM_SHA256", "--label=tier=edge", "--geoip=FR,US", "--trusted-ips=192.0.2.0/24", "--allow-cross-region-routing=false"},

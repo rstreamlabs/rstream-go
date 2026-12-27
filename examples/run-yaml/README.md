@@ -27,3 +27,15 @@ request. Keep secrets out of the URL. When your project requires HTTP token auth
 Stop both processes with Ctrl+C. The
 [configuration guide](../../docs/007-declarative-tunnels.md#yaml-schema)
 covers the remaining YAML fields.
+
+## Restrict a published preview
+
+With a compatible Engine, add the following under the HTTP service's `tunnel.http` mapping. Replace the sample domain before running the example.
+
+```yaml
+auth:
+  guest:
+    emailDomains: [example.org]
+```
+
+The visitor requests a code in the browser. The preview stays unavailable if guest access cannot be negotiated.

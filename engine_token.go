@@ -23,6 +23,7 @@ import (
 // EngineTokenGrant selects the permitted actions and visible fields for one project.
 // An enabled list action with no selected fields exposes the fields allowed by server policy.
 type EngineTokenGrant struct {
+	Guests                                                  *GuestGrant
 	ProjectID                                               string
 	ListClients, ListTunnels, CreateTunnels, ConnectStreams bool
 	ClientFields, TunnelFields                              []string
@@ -66,7 +67,7 @@ func applicationPrivateKey(id, secret string) (*ecdsa.PrivateKey, error) {
 }
 
 var clientGrantFields = strings.Fields("id status user_id workspace_id project_id endpoint cluster_id plan provider region agent channel version os arch protocol_version labels")
-var tunnelGrantFields = strings.Fields("client_id user_id workspace_id project_id cluster_id plan provider region status id creation_date name type publish protocol labels geo_ip trusted_ips host hostname port tls_mode tls_alpns tls_min_version tls_ciphers mtls_auth http_cors http_version http_use_tls upstream_tls datagram_guaranteed_delivery token_auth rstream_auth challenge_mode")
+var tunnelGrantFields = strings.Fields("client_id user_id workspace_id project_id cluster_id plan provider region status id creation_date name type publish protocol labels geo_ip trusted_ips host hostname port tls_mode tls_alpns tls_min_version tls_ciphers mtls_auth http_cors http_version http_use_tls upstream_tls datagram_guaranteed_delivery token_auth rstream_auth challenge_mode guest_auth")
 
 func grantSelection(enabled bool, fields, allowed []string) (any, error) {
 	if len(fields) == 0 {
@@ -164,6 +165,15 @@ func (grant EngineTokenGrant) claims(lifetime time.Duration) ([]string, json.Raw
 	tunnels := map[string]any{"list": list}
 	if grant.CreateTunnels {
 		tunnels["create"] = true
+		if grant.Guests != nil {
+			rule, err := grant.Guests.scope()
+			if err != nil {
+				return nil, nil, err
+			}
+			tunnels["create"] = rule
+		}
+	} else if grant.Guests != nil {
+		return nil, nil, errors.New("guest grants require tunnel creation")
 	}
 	if grant.ConnectStreams {
 		tunnels["connect"] = true

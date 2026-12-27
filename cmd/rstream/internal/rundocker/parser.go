@@ -70,6 +70,13 @@ func ParseDesiredTunnels(info ContainerInfo, network string, ctx runmodel.Resolv
 			return nil, fmt.Errorf("tunnel %q missing forward label", name)
 		}
 		props := spec.props
+		if spec.guest != nil {
+			g, e := spec.guest.Resolve()
+			if e != nil {
+				return nil, fmt.Errorf("tunnel %q: %w", name, e)
+			}
+			props.Guest = g
+		}
 		if props.Publish == nil {
 			props.Publish = rstream.BoolPtr(true)
 		}
@@ -104,6 +111,7 @@ func ParseDesiredTunnels(info ContainerInfo, network string, ctx runmodel.Resolv
 }
 
 type labelSpec struct {
+	guest   *tunnelconfig.GuestSpec
 	forward string
 	props   rstream.TunnelProperties
 }
@@ -246,6 +254,9 @@ func (l *labelSpec) applyTLS(key, value string) error {
 }
 
 func (l *labelSpec) applyHTTPAuth(key, value string) error {
+	if strings.HasPrefix(key, "guest.") {
+		return l.applyGuest(strings.TrimPrefix(key, "guest."), value)
+	}
 	switch key {
 	case "token":
 		v, err := parseBool(value)

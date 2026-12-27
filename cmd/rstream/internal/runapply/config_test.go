@@ -642,3 +642,34 @@ func TestInlineContextUsesEngineTLSSettings(t *testing.T) {
 		t.Fatal("missing trust file was accepted")
 	}
 }
+
+func TestGuestYAML(t *testing.T) {
+	if rstream.FIPSProfileEnabled() {
+		t.Skip("unavailable")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tunnels.yaml")
+	policy := filepath.Join(dir, "policy.yml")
+	if err := os.WriteFile(policy, []byte("emails: [alex@example.org]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body string
+		ok   bool
+	}{
+		{"{emails: [alex@example.org], emailDomains: [example.net]}", true},
+		{"{githubOrg: atelier}", true},
+		{"{policyFile: " + policy + "}", true},
+		{"{policyFile: " + policy + ", githubOrg: atelier}", false},
+		{"null", false}, {"{}", false}, {"{emails: [], githubOrg: atelier}", false}, {"{emailDomains: [example.org], until: ''}", false}, {"{password: secret}", false},
+	} {
+		data := "version: 1\ntunnels:\n  - name: preview\n    forward: '8080'\n    tunnel:\n      publish: true\n      protocol: http\n      http:\n        auth:\n          guest: " + tc.body + "\n"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := DesiredTunnels(path, runmodel.ResolvedContext{Engine: "engine", Token: "token"}, nil)
+		if (err == nil) != tc.ok || err == nil && result[0].Props.Guest == nil {
+			t.Errorf("guest policy %s: %v", tc.body, err)
+		}
+	}
+}

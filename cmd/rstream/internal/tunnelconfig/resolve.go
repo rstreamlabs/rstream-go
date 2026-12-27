@@ -74,6 +74,9 @@ func Resolve(props rstream.TunnelProperties) (rstream.TunnelProperties, error) {
 	if props.Protocol != nil && *props.Protocol != rstream.ProtocolHTTP && (props.HTTPVersion != nil || props.HTTPUseTLS != nil || props.TokenAuth != nil || props.RstreamAuth != nil || props.ChallengeMode != nil) {
 		return props, fmt.Errorf("http settings require protocol %q", rstream.ProtocolHTTP)
 	}
+	if _, err := props.GuestMethod(); err != nil {
+		return props, err
+	}
 	if props.HTTPCORS != nil {
 		if props.Publish != nil && !*props.Publish || props.Protocol != nil && *props.Protocol != rstream.ProtocolHTTP {
 			return props, fmt.Errorf("CORS requires a published HTTP tunnel")

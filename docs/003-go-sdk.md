@@ -13,6 +13,11 @@ listens on a local port, use the [CLI walkthrough](002-cli-workflow.md#publish-a
 | Self-hosted Community Edition | [Configure a CLI context for the Engine](https://rstream.io/docs/tunnels/self-hosted/deployment#agent-context) using its hostname, CA if needed, and JWT. CE supports published HTTP and private bytestreams. |
 | An existing deployment | Select the context provided by your operator. See [editions and plans](https://rstream.io/docs/support/editions) for listener and policy requirements. |
 
+For self-hosted deployments, [upgrade the Engine](https://rstream.io/docs/tunnels/self-hosted/operations#upgrades)
+before deploying an application built with the new SDK. If the connection
+fails with error `2030`, keep the previous application build in service
+until the Engine is compatible.
+
 For a hosted project, sign in and approve the request in the browser.
 
 ```sh

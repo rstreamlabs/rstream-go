@@ -13,6 +13,11 @@ has its own build and verification steps.
 | Container | [Docker setup](https://rstream.io/docs/getting-started/installation/docker) and the [Compose example](../examples/run-docker/README.md) |
 | Another supported Unix target | Select an available [release archive](https://rstream.io/docs/getting-started/installation/manual-downloads). |
 
+For a self-hosted installation, [upgrade the Engine](https://rstream.io/docs/tunnels/self-hosted/operations#upgrades)
+before updating the CLI. If a connection fails with error `2030` after an
+update, use the last working CLI until the Engine is compatible. This also
+applies to private tunnels.
+
 ## Verify the installed binary
 
 For a native installation, run the commands below. For a container, follow

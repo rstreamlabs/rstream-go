@@ -123,6 +123,8 @@ func cloneTunnelProperties(props rstream.TunnelProperties) rstream.TunnelPropert
 	clone.UpstreamTLS = clonePtr(props.UpstreamTLS)
 	clone.DatagramGuaranteedDelivery = clonePtr(props.DatagramGuaranteedDelivery)
 	clone.AllowCrossRegionRouting = clonePtr(props.AllowCrossRegionRouting)
+	clone.Guest = props.Guest.Clone()
+	clone.GuestAuth = clonePtr(props.GuestAuth)
 	clone.TokenAuth = clonePtr(props.TokenAuth)
 	clone.RstreamAuth = clonePtr(props.RstreamAuth)
 	clone.ChallengeMode = clonePtr(props.ChallengeMode)
