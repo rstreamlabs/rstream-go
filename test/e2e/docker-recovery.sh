@@ -7,7 +7,7 @@ set -euo pipefail
 : "${RSTREAM_CANDIDATE_IMAGE:?set to the locally loaded candidate image}"
 root=$(cd "$(dirname "$0")/docker-recovery" && pwd)
 dind_image="docker@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679"
-engine_image="rstream/rstream-engine-ce@sha256:aa4eb38c564ea9d7c457587271e2640fb9a5bf08c373795a7c2b470676ca703e"
+engine_image="rstream/rstream-engine-ce@sha256:76367b1158600fcf6a26ce2d56bd82a197e98c5e0b3059bdfc778e4af714464b"
 python_image="python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
 umask 077
 fixture=$(mktemp -d)
