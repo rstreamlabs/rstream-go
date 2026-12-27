@@ -616,14 +616,40 @@ if [ "$PROFILE" = "full-direct" ]; then
     "$RSTREAM" webtty identity keyring create --file "$ring" --signing mldsa65-ecdsa-p384-sha512,ecdsa-p256-sha256 --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1,webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1 --valid-for 1h >/dev/null
     "$RSTREAM" webtty identity keyring public --file "$ring" >"$ring.pub"
   done
+  for profile in composite classical; do
+    signer=ecdsa-p256-sha256
+    if [ "$profile" = composite ]; then signer=mldsa65-ecdsa-p384-sha512; fi
+    "$RSTREAM" webtty identity keyring create --file "$TMP_DIR/$profile.keys" --valid-for 1h --signing "$signer" --encryption webtty-xwing-hpke-v1 >/dev/null
+    "$RSTREAM" webtty identity keyring public --file "$TMP_DIR/$profile.keys" >"$TMP_DIR/$profile.keys.pub"
+  done
+  python3 - "$TMP_DIR" <<'PYCLIENTS'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+clients = [
+    {"keyring": json.loads((root / (name + ".keys.pub")).read_text()), "authentication": policy}
+    for name, policy in [("client", "preferred"), ("composite", "required"), ("classical", "disabled")]
+]
+(root / "clients.json").write_text(json.dumps(clients))
+PYCLIENTS
+  mixed_clients() {
+    local address=$1 first second rc=0
+    go_exec_text hybrid --url "ws://$address" --keyring "$TMP_DIR/composite.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf hybrid" &
+    first=$!
+    cpp_client_text classical --uri="$address" --transport=websocket --keyring="$TMP_DIR/classical.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" -I -T -- /bin/sh -c "printf classical" &
+    second=$!
+    wait "$first" || rc=1
+    wait "$second" || rc=1
+    return "$rc"
+  }
   for native in go cpp; do
     ring_addr="127.0.0.1:$(reserve_port)"
     if [ "$native" = go ]; then
-      start_go_server "negotiation-go" --listen "$ring_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/client.keys.pub"
+      start_go_server "negotiation-go" --listen "$ring_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/clients.json"
     else
-      start_cpp_server "negotiation-cpp" --uri="$ring_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/client.keys.pub"
+      start_cpp_server "negotiation-cpp" --uri="$ring_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/clients.json"
     fi
     wait_tcp "$ring_addr"
+    run_case "mixed-clients/$native-server/ws/same-identity" mixed_clients "$ring_addr"
     for suite in 4 3 5 1 6 2; do
       run_case "go-client/$native-server/ws/suite-$suite" go_exec_text "go-$suite" --url "ws://$ring_addr" --keyring "$TMP_DIR/client.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" --crypto-suites "$suite" -- /bin/sh -c "printf go-$suite"
       run_case "cpp-client/$native-server/ws/suite-$suite" cpp_client_text "cpp-$suite" --uri="$ring_addr" --transport=websocket --keyring="$TMP_DIR/client.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" --crypto-suites="$suite" -I -T -- /bin/sh -c "printf cpp-$suite"

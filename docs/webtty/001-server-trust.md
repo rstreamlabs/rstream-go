@@ -414,6 +414,30 @@ signing option where policy permits. Both peers verify the offers and
 selection before command execution. A failed handshake ends the attempt.
 Updating a public history requires reloading it on the verifying host.
 
+### Approve multiple clients
+
+`--authorized-client-keyring` accepts a single public keyring or a JSON
+array of up to 64 approvals in the same file. Each array entry has a
+`keyring` containing the verified public document and an `authentication`
+rule. For example, combine two independently verified public files with
+`jq` before starting the server.
+
+```sh
+jq -s '[{keyring: .[0], authentication: "required"},
+        {keyring: .[1], authentication: "disabled"}]' \
+  operator.pub.json compatibility.pub.json > clients.json
+```
+
+The first identity must use composite signatures. The second can use
+only its ECDSA P-256 session key. Use `preferred` to approve both signing
+keys of a dual identity. A server-wide requirement still applies to every
+client. Use `--key-exchange required` to require X-Wing for both sessions.
+
+Protect the approval file against modification. The server rejects duplicate
+identities, shared signing keys and inactive approvals at startup. Expiry is
+checked again at admission. After a key change, rebuild the list from
+verified histories and reload the server.
+
 ### Identity and suite selection
 
 Pin the identity ID and the fingerprint of its initial public history

@@ -1,0 +1,87 @@
+// See LICENSE file in the project root for license information.
+
+package webtty
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"time"
+)
+
+type clientAuthorization struct {
+	Keyring        keyringDocument   `json:"keyring"`
+	Authentication PostQuantumPolicy `json:"authentication"`
+}
+
+// LoadAuthorizedClientKeyrings loads either a single pinned public history
+// or a bounded list of individually approved client histories. Admission
+// checks the signing key's validity again on every proof.
+func LoadAuthorizedClientKeyrings(path string) (AuthorizedClientSigningKeyResolver, error) {
+	data, err := readKeyringFile(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return parseClientAuthorizations(data, time.Now)
+}
+
+func parseClientAuthorizations(data []byte, clock func() time.Time) (AuthorizedClientSigningKeyResolver, error) {
+	invalid := errors.New("invalid WebTTY client keyring authorization")
+	if len(data) > maxKeyringSize {
+		return nil, invalid
+	}
+	var entries []clientAuthorization
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		if err := json.Unmarshal(data, &entries, json.RejectUnknownMembers(true)); err != nil || len(entries) == 0 || len(entries) > 64 {
+			return nil, invalid
+		}
+	} else {
+		var doc keyringDocument
+		if err := json.Unmarshal(data, &doc, json.RejectUnknownMembers(true)); err != nil {
+			return nil, invalid
+		}
+		entries = []clientAuthorization{{Keyring: doc, Authentication: PostQuantumPreferred}}
+	}
+	type approvedSigner struct {
+		public      []byte
+		from, until int64
+	}
+	keys := make(map[string]approvedSigner)
+	identities := make(map[string]bool)
+	signers := make(map[string]bool)
+	now := clock()
+	for _, entry := range entries {
+		ring, err := validateKeyring(entry.Keyring, false)
+		if err != nil || ring.Usage() != IdentityEndpoint || !ring.Active(now) || identities[ring.ID()] || entry.Authentication == "" {
+			return nil, invalid
+		}
+		identities[ring.ID()] = true
+		g := entry.Keyring.History[len(entry.Keyring.History)-1]
+		count := len(keys)
+		for _, k := range g.Signing {
+			id := string(k.ID)
+			if signers[id] {
+				return nil, invalid
+			}
+			signers[id] = true
+			if entry.Authentication.allows(SignatureSuite(k.Algorithm) == SignatureSuiteMLDSA65ECDSAP384SHA512) {
+				keys[id] = approvedSigner{k.Public, g.NotBefore, g.NotAfter}
+			}
+		}
+		if len(keys) == count {
+			return nil, invalid
+		}
+	}
+	return func(ctx context.Context, id []byte) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		k, ok := keys[string(id)]
+		at := clock().Unix()
+		if !ok || at < k.from || at >= k.until {
+			return nil, nil
+		}
+		return cloneBytes(k.public), nil
+	}, nil
+}

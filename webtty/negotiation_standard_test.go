@@ -137,3 +137,42 @@ func TestWebTTYNegotiationIntegrity(t *testing.T) {
 		t.Fatal("used expired keys")
 	}
 }
+
+func TestWebTTYClientApprovals(t *testing.T) {
+	dual, other := negotiationRing(t), negotiationRing(t)
+	now := time.Now()
+	clock := func() time.Time { return now }
+	one := `{"authentication":"required","keyring":` + string(keyringPublic(t, dual)) + `}`
+	two := `{"authentication":"disabled","keyring":` + string(keyringPublic(t, other)) + `}`
+	resolve, err := parseClientAuthorizations([]byte("["+one+","+two+"]"), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		ring    *Keyring
+		suite   CryptoSuiteID
+		allowed bool
+	}{{dual, 4, true}, {dual, 3, false}, {other, 3, true}, {other, 4, false}} {
+		endpoint, err := tc.ring.PublicFor(tc.suite, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := resolve(t.Context(), endpoint.SigningKeyID)
+		if err != nil || bytes.Equal(key, endpoint.SigningPublicKey) != tc.allowed {
+			t.Errorf("suite %d allowed=%v: %v", tc.suite, tc.allowed, err)
+		}
+	}
+	for _, input := range []string{"[]", "[" + one + "," + one + "]", `[{"keyring":` + string(keyringPublic(t, other)) + `}]`, `[{"authentication":"auto","keyring":` + string(keyringPublic(t, other)) + `}]`} {
+		if _, err := parseClientAuthorizations([]byte(input), clock); err == nil {
+			t.Fatal("invalid approvals accepted")
+		}
+	}
+	endpoint, err := dual.PublicFor(4, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	if key, err := resolve(t.Context(), endpoint.SigningKeyID); err != nil || key != nil {
+		t.Fatal("expired approval still active")
+	}
+}

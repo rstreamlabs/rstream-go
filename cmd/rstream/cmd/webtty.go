@@ -917,7 +917,7 @@ func addWebTTYServerFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("e2e", false, "require end-to-end encrypted WebTTY terminal content")
 	cmd.Flags().String("identity", "", "named local WebTTY server identity")
 	addWebTTYCryptoFlags(cmd)
-	cmd.Flags().String("authorized-client-keyring", "", "trusted public WebTTY client keyring")
+	cmd.Flags().String("authorized-client-keyring", "", "trusted WebTTY client public keyring or list of approved keyrings")
 	cmd.Flags().String("identity-file", "", "local WebTTY server identity file")
 	cmd.Flags().StringArray("authorized-client-key", nil, "authorized WebTTY client signing key, as signing_key_id:signing_public_key")
 	cmd.Flags().String("authorized-clients-file", "", "authorized WebTTY client keys file")
@@ -1404,11 +1404,11 @@ func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *we
 		if cmd.Flags().Changed("authorized-clients-file") || cmd.Flags().Changed("authorized-client-key") || os.Getenv(webTTYAuthorizedClientKeysEnv) != "" {
 			return nil, fmt.Errorf("--authorized-client-keyring cannot be combined with another authorization source")
 		}
-		ring, err := webTTYPublicRing(cmd, "authorized-client-keyring")
+		path, err := webTTYRingPath(cmd, "authorized-client-keyring")
 		if err != nil {
 			return nil, err
 		}
-		return webTTYRingAuthorizer(ring), nil
+		return webtty.LoadAuthorizedClientKeyrings(path)
 	}
 	path, err := webTTYAuthorizedClientsPathFromFlags(cmd, enrollment)
 	if err != nil {

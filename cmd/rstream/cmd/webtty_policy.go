@@ -3,8 +3,6 @@
 package cmd
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -86,22 +84,6 @@ func webTTYPublicRing(cmd *cobra.Command, name string) (*webtty.Keyring, error) 
 		return nil, fmt.Errorf("--%s requires an active WebTTY endpoint", name)
 	}
 	return ring, nil
-}
-
-func webTTYRingAuthorizer(ring *webtty.Keyring) webtty.AuthorizedClientSigningKeyResolver {
-	return func(_ context.Context, id []byte) ([]byte, error) {
-		now := time.Now()
-		for _, suite := range ring.Suites(now) {
-			public, err := ring.PublicFor(suite, now)
-			if err != nil {
-				return nil, err
-			}
-			if bytes.Equal(public.SigningKeyID, id) {
-				return public.SigningPublicKey, nil
-			}
-		}
-		return nil, nil
-	}
 }
 
 func webTTYClientRings(cmd *cobra.Command, scope webTTYClientSecurityScope) (webTTYClientCryptoConfig, error) {
