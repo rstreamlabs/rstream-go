@@ -55,6 +55,7 @@ type keyGeneration struct {
 	Encryption     []generationKey `json:"encryption"`
 	Signing        []generationKey `json:"signing"`
 	SecondaryProof keyBytes        `json:"secondary_proof,omitempty"`
+	TertiaryProof  keyBytes        `json:"tertiary_proof,omitempty"`
 	Proof          keyBytes        `json:"proof,omitempty"`
 	Authorization  keyBytes        `json:"authorization,omitempty"`
 }
@@ -87,8 +88,8 @@ type KeyringOptions struct {
 	NotBefore  time.Time
 	NotAfter   time.Time
 	Encryption []KeyEnvelopeSuite
-	// Signing lists the primary suite and an optional independent classical
-	// signer. Only the primary key authorizes rotations and revocations.
+	// Signing lists the primary suite followed by up to two independent
+	// classical signers. Only the primary key authorizes rotations and revocations.
 	Signing []SignatureSuite
 }
 
@@ -162,13 +163,13 @@ func newKeyGeneration(previous *Keyring, imported *WebTTYEndpointIdentity, optio
 				signing = append(signing, SignatureSuite(k.Algorithm))
 			}
 		} else {
-			signing = []SignatureSuite{SignatureSuiteECDSAP256SHA256}
+			signing = []SignatureSuite{SignatureSuiteECDSAP384SHA384}
 			if slices.Contains(options.Encryption, KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM) {
 				signing = []SignatureSuite{DefaultEndpointSuite().Signature}
 			}
 		}
 	}
-	if len(signing) < 1 || len(signing) > 2 || len(signing) == 2 && (signing[0] != SignatureSuiteMLDSA65ECDSAP384SHA512 || signing[1] != SignatureSuiteECDSAP256SHA256) {
+	if len(signing) < 1 || len(signing) > 3 || len(signing) > 1 && signing[0] != SignatureSuiteMLDSA65ECDSAP384SHA512 {
 		return nil, errSigningSuite
 	}
 	for _, suite := range signing {
@@ -202,12 +203,19 @@ func (r *Keyring) appendGeneration(g keyGeneration) (*Keyring, error) {
 			return nil, err
 		}
 		g.Proof = proof
-		if len(g.Signing) == 2 {
-			_, proof, err = signIdentityDigest(rand.Reader, g.Signing[1].signingIdentity(), generationHash("secondary-possession", digest))
+		if len(g.Signing) >= 2 {
+			_, proof, err = signIdentityDigest(rand.Reader, g.Signing[1].signingIdentity(), generationHash(g.Signing[1], "secondary-possession", digest))
 			if err != nil {
 				return nil, err
 			}
 			g.SecondaryProof = proof
+		}
+		if len(g.Signing) == 3 {
+			_, proof, err = signIdentityDigest(rand.Reader, g.Signing[2].signingIdentity(), generationHash(g.Signing[2], "tertiary-possession", digest))
+			if err != nil {
+				return nil, err
+			}
+			g.TertiaryProof = proof
 		}
 	}
 	next := r.doc
@@ -272,19 +280,18 @@ func (doc keyringDocument) digest(g keyGeneration, previous []byte) []byte {
 	return hash[:]
 }
 
-func generationHash(purpose string, digest []byte) []byte {
+func generationHash(key generationKey, purpose string, digest []byte) []byte {
 	out := appendLengthPrefixedString(nil, "rstream-identity-"+purpose+"-v2")
-	hash := sha256.Sum256(appendLengthPrefixed(out, digest))
-	return hash[:]
+	return signatureHash(SignatureSuite(key.Algorithm), appendLengthPrefixed(out, digest))
 }
 
 func signGeneration(g keyGeneration, purpose string, digest []byte) ([]byte, error) {
-	_, signature, err := signIdentityDigest(rand.Reader, g.Signing[0].signingIdentity(), generationHash(purpose, digest))
+	_, signature, err := signIdentityDigest(rand.Reader, g.Signing[0].signingIdentity(), generationHash(g.Signing[0], purpose, digest))
 	return signature, err
 }
 
 func verifyGeneration(g keyGeneration, purpose string, digest, signature []byte) error {
-	return verifyIdentityDigest(g.Signing[0].Public, generationHash(purpose, digest), signature)
+	return verifyIdentityDigest(g.Signing[0].Public, generationHash(g.Signing[0], purpose, digest), signature)
 }
 
 func (r *Keyring) head() []byte {
@@ -397,6 +404,30 @@ func parseKeyring(data []byte, private bool) (*Keyring, error) {
 	return validateKeyring(doc, private)
 }
 
+// A standalone P-384 key and a composite key have different identifiers
+// even when their ECDSA points coincide. Keep the roles disjoint across the
+// whole authenticated history, including keys that are no longer active.
+type signingRoles map[string]SignatureSuite
+
+func (roles signingRoles) check(keys []generationKey) error {
+	const pointSize = 97 // uncompressed P-384 point at the end of both public encodings
+	for _, key := range keys {
+		suite := SignatureSuite(key.Algorithm)
+		if suite != SignatureSuiteMLDSA65ECDSAP384SHA512 && suite != SignatureSuiteECDSAP384SHA384 {
+			continue
+		}
+		if len(key.Public) < pointSize {
+			return errSigningSuite
+		}
+		point := string(key.Public[len(key.Public)-pointSize:])
+		if previous, ok := roles[point]; ok && previous != suite {
+			return errors.New("WebTTY signing keys must be independent")
+		}
+		roles[point] = suite
+	}
+	return nil
+}
+
 func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 	switch doc.Usage {
 	case IdentityEndpoint, IdentityDevice, IdentityService, IdentityWorkspace:
@@ -407,6 +438,7 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 		return nil, errors.New("invalid WebTTY keyring metadata")
 	}
 	seen := make(map[string]bool)
+	roles := make(signingRoles)
 	revoked := make(map[string]bool)
 	for _, g := range doc.History {
 		if len(g.RevokedKey) == 0 {
@@ -435,19 +467,25 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 			}
 		}
 		if g.Revoked {
-			if i != len(doc.History)-1 || g.NotAfter != 0 || len(g.Proof)+len(g.SecondaryProof)+len(g.Encryption)+len(g.Signing) != 0 {
+			if i != len(doc.History)-1 || g.NotAfter != 0 || len(g.Proof)+len(g.SecondaryProof)+len(g.TertiaryProof)+len(g.Encryption)+len(g.Signing) != 0 {
 				return nil, errors.New("invalid WebTTY keyring revocation")
 			}
 			continue
 		}
-		if len(g.RevokedKey) > 0 && (!seen[string(g.RevokedKey)] || (len(g.RevokedKey) != E2EPayloadKeyIDSize && (len(previous.Signing) != 2 || !bytes.Equal(previous.Signing[1].ID, g.RevokedKey)))) {
+		if len(g.RevokedKey) > 0 && (!seen[string(g.RevokedKey)] || (len(g.RevokedKey) != E2EPayloadKeyIDSize && (len(previous.Signing) < 2 || !slices.ContainsFunc(previous.Signing[1:], func(k generationKey) bool { return bytes.Equal(k.ID, g.RevokedKey) })))) {
 			return nil, errKeyChange
 		}
 		if err := validateGeneration(g, previous, seen, revoked, private, private && i == len(doc.History)-1); err != nil {
 			return nil, fmt.Errorf("WebTTY keyring generation %d: %w", i+1, err)
 		}
+		if err := roles.check(g.Signing); err != nil {
+			return nil, err
+		}
 		previous = g
-		if len(g.Signing) == 2 && verifyIdentityDigest(g.Signing[1].Public, generationHash("secondary-possession", digest), g.SecondaryProof) != nil {
+		if len(g.Signing) == 3 && verifyIdentityDigest(g.Signing[2].Public, generationHash(g.Signing[2], "tertiary-possession", digest), g.TertiaryProof) != nil {
+			return nil, errors.New("invalid tertiary signing key proof")
+		}
+		if len(g.Signing) >= 2 && verifyIdentityDigest(g.Signing[1].Public, generationHash(g.Signing[1], "secondary-possession", digest), g.SecondaryProof) != nil {
 			return nil, errors.New("invalid secondary signing key proof")
 		}
 		if err := verifyGeneration(g, "possession", digest, g.Proof); err != nil {
@@ -458,7 +496,7 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 }
 
 func validateGeneration(g, previous keyGeneration, seen, revoked map[string]bool, private, activeSigner bool) error {
-	if g.NotAfter <= g.NotBefore || len(g.Encryption) == 0 || len(g.Encryption) > 3 || len(g.Signing) < 1 || len(g.Signing) > 2 || (len(g.Signing) == 2) != (len(g.SecondaryProof) > 0) {
+	if g.NotAfter <= g.NotBefore || len(g.Encryption) == 0 || len(g.Encryption) > 3 || len(g.Signing) < 1 || len(g.Signing) > 3 || (len(g.Signing) >= 2) != (len(g.SecondaryProof) > 0) || (len(g.Signing) == 3) != (len(g.TertiaryProof) > 0) {
 		return errors.New("invalid validity or key count")
 	}
 	for index, keys := range [][]generationKey{g.Encryption, g.Signing} {
@@ -491,7 +529,7 @@ func validateGeneration(g, previous keyGeneration, seen, revoked map[string]bool
 		if err != nil || k.Algorithm != uint32(suite) || !bytes.Equal(k.ID, WebTTYSigningKeyID(k.Public)) || activeSigner != (len(k.Private) > 0) {
 			return errors.New("invalid signing key")
 		}
-		if i > 0 && suite != SignatureSuiteECDSAP256SHA256 {
+		if i > 0 && (SignatureSuite(g.Signing[0].Algorithm) != SignatureSuiteMLDSA65ECDSAP384SHA512 || (suite != SignatureSuiteECDSAP256SHA256 && suite != SignatureSuiteECDSAP384SHA384)) {
 			return errors.New("invalid secondary signing suite")
 		}
 		if activeSigner && validateWebTTYSigningIdentity(k.signingIdentity()) != nil {

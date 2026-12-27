@@ -138,7 +138,7 @@ func (s *session) sendServerHelloIfConfigured() error {
 		KeyEnvelopeSuites:     []KeyEnvelopeSuite{keyEnvelopeSuite},
 		SignatureSuites:       []SignatureSuite{signingSuite},
 	}
-	transcriptHash, signature, err := signIdentityDigest(rand.Reader, s.cfg.EndpointIdentity.Signing, transcript.Hash())
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, s.cfg.EndpointIdentity.Signing, signatureHash(signingSuite, transcript.CanonicalBytes()))
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 		IssuedAt:             proof.IssuedAt,
 		ExpiresAt:            proof.ExpiresAt,
 	}
-	expectedTranscriptHash := transcript.Hash()
+	expectedTranscriptHash := signatureHash(clientSigning, transcript.CanonicalBytes())
 	if !bytes.Equal(proof.TranscriptHash, expectedTranscriptHash) {
 		if s.logger != nil && s.logger.Enabled(ctx, slog.LevelDebug) {
 			s.logger.Debug(
@@ -388,10 +388,11 @@ func (c *clientRuntime) verifyServerHello(hello *pb.ServerHello, transport WebTT
 		KeyEnvelopeSuites:     keyEnvelopeSuitesFromProto(hello.KeyEnvelopeSuites),
 		SignatureSuites:       signatureSuitesFromProto(hello.SignatureSuites),
 	}
-	if !bytes.Equal(hello.ServerProof.TranscriptHash, transcript.Hash()) {
+	expectedHash := signatureHash(SignatureSuite(hello.ServerProof.SignatureSuite), transcript.CanonicalBytes())
+	if !bytes.Equal(hello.ServerProof.TranscriptHash, expectedHash) {
 		return fmt.Errorf("WebTTY server proof transcript hash does not match")
 	}
-	if err := verifyIdentityDigest(actual.SigningPublicKey, transcript.Hash(), hello.ServerProof.Signature); err != nil {
+	if err := verifyIdentityDigest(actual.SigningPublicKey, expectedHash, hello.ServerProof.Signature); err != nil {
 		return fmt.Errorf("WebTTY server proof signature is invalid: %w", err)
 	}
 	return nil
@@ -495,7 +496,7 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 	if err != nil {
 		return nil, err
 	}
-	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, transcript.Hash())
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, signatureHash(signingSuite, transcript.CanonicalBytes()))
 	if err != nil {
 		return nil, err
 	}
@@ -566,7 +567,7 @@ func (c *clientRuntime) clientProofForAttach(attachCfg *pb.Attach, transport Web
 	if err != nil {
 		return nil, err
 	}
-	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, transcript.Hash())
+	transcriptHash, signature, err := signIdentityDigest(rand.Reader, c.cfg.EndpointIdentity.Signing, signatureHash(signingSuite, transcript.CanonicalBytes()))
 	if err != nil {
 		return nil, err
 	}

@@ -572,8 +572,8 @@ func TestRunWebTTYServerCreateEnrollAutoPinsWorkspaceManagedTrust(t *testing.T) 
 			payload := workspaceWebTTYServerTrustApprovalPayload(enrollment, envelope.KeysetID, material.file.DeviceKeyID, req.SignedAt)
 			if req.ActorDeviceKeyID != material.file.DeviceKeyID ||
 				req.KeysetID != envelope.KeysetID ||
-				verifyWorkspaceP256Signature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
-				verifyWorkspaceP256Signature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
+				verifyWorkspaceECDSASignature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
+				verifyWorkspaceECDSASignature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
 				http.Error(w, "invalid trust payload", http.StatusBadRequest)
 				return
 			}
@@ -871,8 +871,8 @@ func TestRunWebTTYServerTrustPinsWorkspaceKeysetFromTrustedDevice(t *testing.T) 
 			payload := workspaceWebTTYServerTrustApprovalPayload(currentEnrollment, envelope.KeysetID, material.file.DeviceKeyID, req.SignedAt)
 			if req.ActorDeviceKeyID != material.file.DeviceKeyID ||
 				req.KeysetID != envelope.KeysetID ||
-				verifyWorkspaceP256Signature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
-				verifyWorkspaceP256Signature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
+				verifyWorkspaceECDSASignature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
+				verifyWorkspaceECDSASignature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
 				http.Error(w, "invalid trust payload", http.StatusBadRequest)
 				return
 			}

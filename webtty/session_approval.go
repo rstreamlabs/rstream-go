@@ -24,6 +24,10 @@ type sessionApproval struct {
 }
 
 func (a sessionApproval) payload(server, client *Keyring) ([]byte, error) {
+	suites := client.Suites(time.Unix(a.From, 0))
+	if len(suites) != 1 {
+		return nil, errSessionApproval
+	}
 	return json.Marshal(struct {
 		Client    string        `json:"client"`
 		NotAfter  int64         `json:"not_after"`
@@ -32,15 +36,19 @@ func (a sessionApproval) payload(server, client *Keyring) ([]byte, error) {
 		Suite     CryptoSuiteID `json:"suite"`
 		Type      string        `json:"type"`
 		Version   int           `json:"v"`
-	}{client.Fingerprint(), a.Until, a.From, server.Fingerprint(), CryptoSuiteXWingP256, "workspace.webtty.session.approve", 1})
+	}{client.Fingerprint(), a.Until, a.From, server.Fingerprint(), suites[0], "workspace.webtty.session.approve", 1})
 }
 
 func (a sessionApproval) allowed(server, client *Keyring, now time.Time) bool {
-	return server != nil && client != nil && server.Usage() == IdentityEndpoint && client.Usage() == IdentityEndpoint &&
+	if server == nil || client == nil {
+		return false
+	}
+	suites := client.Suites(now)
+	return len(suites) == 1 && (suites[0] == CryptoSuiteXWingP384 || suites[0] == CryptoSuiteXWingP256) && server.Usage() == IdentityEndpoint && client.Usage() == IdentityEndpoint &&
 		server.ID() != client.ID() && len(a.Authority) == compositePublicSize &&
 		a.From > 0 && a.From <= now.Unix() && a.Until > now.Unix() && a.Until-a.From <= int64(maxSessionApproval/time.Second) &&
-		slices.Contains(server.Suites(now), CryptoSuiteXWingP256) && slices.Contains(server.Suites(now), CryptoSuiteXWingComposite) &&
-		slices.Equal(client.Suites(now), []CryptoSuiteID{CryptoSuiteXWingP256}) &&
+		slices.Contains(server.Suites(now), suites[0]) && slices.Contains(server.Suites(now), CryptoSuiteXWingComposite) &&
+
 		a.From >= server.doc.History[len(server.doc.History)-1].NotBefore && a.From >= client.doc.History[len(client.doc.History)-1].NotBefore &&
 		a.Until <= server.doc.History[len(server.doc.History)-1].NotAfter && a.Until <= client.doc.History[len(client.doc.History)-1].NotAfter
 }

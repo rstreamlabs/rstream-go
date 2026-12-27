@@ -331,7 +331,7 @@ func TestWebTTYClientPreparationFIPSCompatibleServerSuite(t *testing.T) {
 
 func TestWebTTYLocalWorkspaceCredentialExecutesWithoutControlPlane(t *testing.T) {
 	enrollment, clientIdentity, credential := testWebTTYWorkspaceClientCredentialFixture(t)
-	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P384)
 	if err != nil {
 		t.Fatal(err)
 	}

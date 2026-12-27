@@ -848,7 +848,7 @@ func TestUIWebTTYSessionOpensWorkspaceManagedE2ERuntime(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P384)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}

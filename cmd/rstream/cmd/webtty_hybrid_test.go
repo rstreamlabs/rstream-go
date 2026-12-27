@@ -22,7 +22,9 @@ func TestWebTTYHybridIdentityProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hybrid.json")
 	var output bytes.Buffer
 	cmd := newTestWebTTYIdentityCreateCommand(&output)
-	cmd.Flags().String("crypto-profile", "hybrid", "")
+	if err := cmd.Flags().Set("crypto-profile", "hybrid"); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Flags().Set("identity-file", path); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,9 @@ func TestWebTTYHybridKnownServerReplay(t *testing.T) {
 		t.Run(profile, func(t *testing.T) {
 			name := "operator-" + profile
 			create := newTestWebTTYIdentityCreateCommand(&bytes.Buffer{})
-			create.Flags().String("crypto-profile", profile, "")
+			if err := create.Flags().Set("crypto-profile", profile); err != nil {
+				t.Fatal(err)
+			}
 			if err := create.Flags().Set("name", name); err != nil {
 				t.Fatal(err)
 			}
@@ -211,8 +215,6 @@ func TestWebTTYExplicitSignatureChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "endpoint.json")
 	var output bytes.Buffer
 	cmd := newTestWebTTYIdentityCreateCommand(&output)
-	cmd.Flags().String("crypto-profile", "hybrid", "")
-	cmd.Flags().String("signature", "", "")
 	if err := cmd.Flags().Set("identity-file", path); err != nil {
 		t.Fatal(err)
 	}

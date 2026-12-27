@@ -15,6 +15,7 @@ import (
 
 const (
 	WebTTYServerAdmissionVersion        = 1
+	WebTTYServerAdmissionP384Suite      = "webtty-server-admission-ecdsa-p384-sha384-v1"
 	WebTTYServerAdmissionCompositeSuite = "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1"
 	WebTTYServerAdmissionSuite          = "webtty-server-admission-ecdsa-p256-sha256-v1"
 	WebTTYServerAdmissionDomain         = "rstream-webtty-server-admission-v1"
@@ -85,6 +86,8 @@ func NewWebTTYServerAdmissionProofLabel(identity *WebTTYEndpointIdentity, params
 	}
 	if suite == SignatureSuiteMLDSA65ECDSAP384SHA512 {
 		proof.Suite = WebTTYServerAdmissionCompositeSuite
+	} else if suite == SignatureSuiteECDSAP384SHA384 {
+		proof.Suite = WebTTYServerAdmissionP384Suite
 	}
 	if err := validateWebTTYServerAdmissionProofForSigning(proof); err != nil {
 		return "", err
@@ -145,7 +148,11 @@ func appendWebTTYServerAdmissionString(dst []byte, value string) []byte {
 }
 
 func signWebTTYServerAdmissionProof(signing WebTTYSigningIdentity, proof *WebTTYServerAdmissionProof, random io.Reader) ([]byte, error) {
-	hash := sha256.Sum256(WebTTYServerAdmissionTranscript(proof))
+	suite, err := SigningSuite(signing.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	hash := signatureHash(suite, WebTTYServerAdmissionTranscript(proof))
 	_, signature, err := signIdentityDigest(random, signing, hash[:])
 	if err != nil {
 		return nil, fmt.Errorf("sign WebTTY server admission proof: %w", err)

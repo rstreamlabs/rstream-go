@@ -554,11 +554,14 @@ if [ "$PROFILE" = "full-direct" ]; then
   run_case "cpp-client/go-server/plain" cpp_client_text "go-server-plain" --uri="$go_cpp_plain_addr" --transport=plain -I -T -- /bin/sh -c "printf go-server-plain"
   run_case "cpp-client/go-server/plain/remote-exit-before-eof" cpp_client_remote_exit_before_eof "cpp-go-plain-early-exit" "$EARLY_EXIT_SIZE" --uri="$go_cpp_plain_addr" --transport=plain
 
-  for label in xwing p256 composite; do
+  for label in xwing p256 composite xwing-p384 x25519-p384 p256-p384; do
     profile=hybrid
     signature=ecdsa-p256-sha256
     case "$label" in
       p256) profile=fips-compatible ;;
+      xwing-p384) signature=ecdsa-p384-sha384 ;;
+      x25519-p384) profile=classical; signature=ecdsa-p384-sha384 ;;
+      p256-p384) profile=fips-compatible; signature=ecdsa-p384-sha384 ;;
       composite) signature=mldsa65-ecdsa-p384-sha512 ;;
     esac
     profile_client="$TMP_DIR/$label-client.identity.json"
@@ -587,11 +590,11 @@ if [ "$PROFILE" = "full-direct" ]; then
 
   for role in client server; do
     ring="$TMP_DIR/$role.keys"
-    "$RSTREAM" webtty identity keyring create --file "$ring" --signing mldsa65-ecdsa-p384-sha512,ecdsa-p256-sha256 --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1,webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1 --valid-for 1h >/dev/null
+    "$RSTREAM" webtty identity keyring create --file "$ring" --signing mldsa65-ecdsa-p384-sha512,ecdsa-p384-sha384,ecdsa-p256-sha256 --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1,webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1 --valid-for 1h >/dev/null
     "$RSTREAM" webtty identity keyring public --file "$ring" >"$ring.pub"
   done
   for profile in composite classical; do
-    signer=ecdsa-p256-sha256
+    signer=ecdsa-p384-sha384
     if [ "$profile" = composite ]; then signer=mldsa65-ecdsa-p384-sha512; fi
     "$RSTREAM" webtty identity keyring create --file "$TMP_DIR/$profile.keys" --valid-for 1h --signing "$signer" --encryption webtty-xwing-hpke-v1 >/dev/null
     "$RSTREAM" webtty identity keyring public --file "$TMP_DIR/$profile.keys" >"$TMP_DIR/$profile.keys.pub"
@@ -633,7 +636,7 @@ PYCLIENTS
     run_case "session-approval/$native-server/ws/xwing" go_exec_text approved --url "ws://$approval_addr" --keyring "$TMP_DIR/classical.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf approved"
     wait_tcp "$ring_addr"
     run_case "mixed-clients/$native-server/ws/same-identity" mixed_clients "$ring_addr"
-    for suite in 4 3 5 1 6 2; do
+    for suite in 4 7 3 5 8 1 6 9 2; do
       run_case "go-client/$native-server/ws/suite-$suite" go_exec_text "go-$suite" --url "ws://$ring_addr" --keyring "$TMP_DIR/client.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" --crypto-suites "$suite" -- /bin/sh -c "printf go-$suite"
       run_case "cpp-client/$native-server/ws/suite-$suite" cpp_client_text "cpp-$suite" --uri="$ring_addr" --transport=websocket --keyring="$TMP_DIR/client.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" --crypto-suites="$suite" -I -T -- /bin/sh -c "printf cpp-$suite"
       run_case "js-client/$native-server/ws/suite-$suite" env WEBTTY_RUNTIME_E2E_URL="ws://$ring_addr" WEBTTY_RUNTIME_E2E_KEYRING="$TMP_DIR/client.keys" WEBTTY_RUNTIME_E2E_CLIENT_PUBLIC="$TMP_DIR/client.keys.pub" WEBTTY_RUNTIME_E2E_SERVER_PUBLIC="$TMP_DIR/server.keys.pub" WEBTTY_RUNTIME_E2E_SUITE="$suite" npm --prefix "$JS_ROOT/packages/webtty" run test:runtime

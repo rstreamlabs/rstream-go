@@ -16,7 +16,7 @@ const payload = {
   not_after: from + 600,
   not_before: from,
   server: (await sdk.parseWebTTYPublicKeyring(server)).fingerprint,
-  suite: 3,
+  suite: 7,
   type: "workspace.webtty.session.approve",
   v: 1,
 };

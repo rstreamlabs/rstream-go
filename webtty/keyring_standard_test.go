@@ -203,3 +203,79 @@ func TestKeyringAuthorityChangeRequiresEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThreeWebTTYSigners(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	ring, err := negotiationRing(t).AddSessionSignerForSuite(SignatureSuiteECDSAP384SHA384, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ring.AddSessionSignerForSuite(SignatureSuiteECDSAP384SHA384, now); err == nil {
+		t.Fatal("added duplicate curve")
+	}
+	current := ring.doc.History[len(ring.doc.History)-1]
+	if len(current.Signing) != 3 || len(current.TertiaryProof) == 0 {
+		t.Fatal("missing separate signing proof")
+	}
+	data := keyringPublic(t, ring)
+	if _, err := ParsePublicKeyring(bytes.Replace(data, []byte("tertiary_proof"), []byte("unexpected"), 1)); err == nil {
+		t.Fatal("accepted invalid third proof field")
+	}
+	for _, removed := range []CryptoSuiteID{CryptoSuiteXWingP384, CryptoSuiteXWingP256} {
+		key, err := ring.PublicFor(removed, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := EncodeE2EKeyMaterial(key.SigningKeyID)
+		rotated, err := ring.RotateKey(id, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := rotated.PublicFor(removed, now)
+		if err != nil || bytes.Equal(replacement.SigningKeyID, key.SigningKeyID) {
+			t.Fatalf("rotation failed: %v", err)
+		}
+		next, err := ring.RevokeKey(id, now)
+		if err != nil || next.ID() != ring.ID() {
+			t.Fatalf("revocation changed identity: %v", err)
+		}
+		pub, err := ParsePublicKeyring(keyringPublic(t, next))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, suite := range []CryptoSuiteID{CryptoSuiteXWingComposite, CryptoSuiteXWingP384, CryptoSuiteXWingP256} {
+			_, err := pub.PublicFor(suite, now)
+			if (err != nil) != (suite == removed) {
+				t.Fatalf("revoked %d, suite %d: %v", removed, suite, err)
+			}
+		}
+	}
+}
+
+func TestWebTTYSigningRolesRemainSeparateAcrossGenerations(t *testing.T) {
+	standalone, err := GenerateSigningIdentity(SignatureSuiteECDSAP384SHA384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := GenerateSigningIdentity(SignatureSuiteMLDSA65ECDSAP384SHA512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := generationKey{Algorithm: uint32(SignatureSuiteMLDSA65ECDSAP384SHA512), Public: hybrid.PublicKey}
+	independent := generationKey{Algorithm: uint32(SignatureSuiteECDSAP384SHA384), Public: standalone.PublicKey}
+	roles := make(signingRoles)
+	for range 2 {
+		if err := roles.check([]generationKey{primary, independent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reused := independent
+	reused.Public = bytes.Clone(independent.Public)
+	copy(reused.Public[len(reused.Public)-97:], primary.Public[len(primary.Public)-97:])
+	if roles.check([]generationKey{reused}) == nil {
+		t.Fatal("accepted composite component as standalone signer")
+	}
+	if make(signingRoles).check([]generationKey{reused, primary}) == nil {
+		t.Fatal("accepted standalone signer as composite component")
+	}
+}

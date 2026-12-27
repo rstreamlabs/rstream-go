@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/sha256"
+
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -336,7 +336,7 @@ func hybridWorkspaceKey(public string) bool {
 
 func verifyWorkspaceSignature(publicSigningKey string, payload any, signature, label string) error {
 	if !hybridWorkspaceKey(publicSigningKey) {
-		return verifyWorkspaceP256Signature(publicSigningKey, payload, signature, label)
+		return verifyWorkspaceECDSASignature(publicSigningKey, payload, signature, label)
 	}
 	canonical, err := workspaceCanonicalJSON(payload)
 	if err != nil {
@@ -348,8 +348,8 @@ func verifyWorkspaceSignature(publicSigningKey string, payload any, signature, l
 	return nil
 }
 
-func verifyWorkspaceP256Signature(publicSigningKey string, payload any, signature string, label string) error {
-	publicKey, err := workspaceP256PublicSigningKey(publicSigningKey)
+func verifyWorkspaceECDSASignature(publicSigningKey string, payload any, signature string, label string) error {
+	publicKey, err := workspaceECDSAPublicSigningKey(publicSigningKey)
 	if err != nil {
 		return fmt.Errorf("%s public signing key is invalid: %w", label, err)
 	}
@@ -361,21 +361,22 @@ func verifyWorkspaceP256Signature(publicSigningKey string, payload any, signatur
 	if err != nil {
 		return fmt.Errorf("%s signature is not base64url: %w", label, err)
 	}
-	digest := sha256.Sum256([]byte(canonical))
-	if ecdsa.VerifyASN1(publicKey, digest[:], rawSignature) {
+	digest := workspaceECDSADigest(publicKey.Curve, []byte(canonical))
+	if ecdsa.VerifyASN1(publicKey, digest, rawSignature) {
 		return nil
 	}
-	if len(rawSignature) == 64 {
-		r := new(big.Int).SetBytes(rawSignature[:32])
-		s := new(big.Int).SetBytes(rawSignature[32:])
-		if ecdsa.Verify(publicKey, digest[:], r, s) {
+	width := len(digest)
+	if len(rawSignature) == 2*width {
+		r := new(big.Int).SetBytes(rawSignature[:width])
+		s := new(big.Int).SetBytes(rawSignature[width:])
+		if ecdsa.Verify(publicKey, digest, r, s) {
 			return nil
 		}
 	}
 	return fmt.Errorf("%s signature is invalid", label)
 }
 
-func workspaceP256PublicSigningKey(publicSigningKey string) (*ecdsa.PublicKey, error) {
+func workspaceECDSAPublicSigningKey(publicSigningKey string) (*ecdsa.PublicKey, error) {
 	der, err := base64.RawURLEncoding.DecodeString(publicSigningKey)
 	if err != nil {
 		return nil, err

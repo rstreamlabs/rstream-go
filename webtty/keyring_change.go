@@ -56,14 +56,19 @@ func (r *Keyring) AddRecipient(suite KeyEnvelopeSuite, at time.Time) (*Keyring, 
 // AddSessionSigner enables independent classical session signatures. Only
 // the composite primary may authorize this change.
 func (r *Keyring) AddSessionSigner(at time.Time) (*Keyring, error) {
+	return r.AddSessionSignerForSuite(SignatureSuiteECDSAP256SHA256, at)
+}
+
+// AddSessionSignerForSuite adds a separate classical key under the composite authority.
+func (r *Keyring) AddSessionSignerForSuite(suite SignatureSuite, at time.Time) (*Keyring, error) {
 	g, err := r.revision(at)
 	if err != nil {
 		return nil, err
 	}
-	if r.Usage() != IdentityEndpoint || len(g.Signing) != 1 || SignatureSuite(g.Signing[0].Algorithm) != SignatureSuiteMLDSA65ECDSAP384SHA512 {
+	if r.Usage() != IdentityEndpoint || (suite != SignatureSuiteECDSAP384SHA384 && suite != SignatureSuiteECDSAP256SHA256) || slices.ContainsFunc(g.Signing, func(k generationKey) bool { return k.Algorithm == uint32(suite) }) || SignatureSuite(g.Signing[0].Algorithm) != SignatureSuiteMLDSA65ECDSAP384SHA512 {
 		return nil, errKeyChange
 	}
-	key, err := freshSigner(SignatureSuiteECDSAP256SHA256)
+	key, err := freshSigner(suite)
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +112,12 @@ func (r *Keyring) RevokeKey(id string, at time.Time) (*Keyring, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(g.Signing) == 2 && EncodeE2EKeyMaterial(g.Signing[1].ID) == id {
-		g.RevokedKey = g.Signing[1].ID
-		g.Signing = g.Signing[:1]
-		return r.appendGeneration(g)
+	for i, k := range g.Signing {
+		if i > 0 && EncodeE2EKeyMaterial(k.ID) == id {
+			g.RevokedKey = k.ID
+			g.Signing = slices.Delete(g.Signing, i, i+1)
+			return r.appendGeneration(g)
+		}
 	}
 	for _, entry := range r.doc.History {
 		for _, k := range entry.Encryption {

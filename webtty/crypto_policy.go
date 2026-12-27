@@ -18,6 +18,9 @@ const (
 	CryptoSuiteXWingComposite  CryptoSuiteID = 4
 	CryptoSuiteX25519Composite CryptoSuiteID = 5
 	CryptoSuiteP256Composite   CryptoSuiteID = 6
+	CryptoSuiteXWingP384       CryptoSuiteID = 7
+	CryptoSuiteX25519P384      CryptoSuiteID = 8
+	CryptoSuiteP256P384        CryptoSuiteID = 9
 )
 
 // CryptoSuite describes one entry in the WebTTY suite catalogue.
@@ -54,6 +57,25 @@ func CryptoSuites() []CryptoSuite {
 			Signature:            SignatureSuiteMLDSA65ECDSAP384SHA512,
 			Payload:              PayloadCipherSuiteAES256GCMRandomNonce,
 			HybridAuthentication: true,
+		},
+		{
+			ID:                CryptoSuiteXWingP384,
+			KeyEnvelope:       KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM,
+			Signature:         SignatureSuiteECDSAP384SHA384,
+			Payload:           PayloadCipherSuiteAES256GCM,
+			HybridKeyExchange: true,
+		},
+		{
+			ID:          CryptoSuiteX25519P384,
+			KeyEnvelope: KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
+			Signature:   SignatureSuiteECDSAP384SHA384,
+			Payload:     PayloadCipherSuiteAES256GCM,
+		},
+		{
+			ID:          CryptoSuiteP256P384,
+			KeyEnvelope: KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce,
+			Signature:   SignatureSuiteECDSAP384SHA384,
+			Payload:     PayloadCipherSuiteAES256GCMRandomNonce,
 		},
 		{
 			ID:                CryptoSuiteXWingP256,
@@ -155,9 +177,11 @@ func (p CryptoPolicy) Validate() error {
 func (s CryptoSuite) rank() int {
 	rank := 0
 	if s.HybridKeyExchange {
-		rank += 2
+		rank += 4
 	}
 	if s.HybridAuthentication {
+		rank += 2
+	} else if s.Signature == SignatureSuiteECDSAP384SHA384 {
 		rank++
 	}
 	return rank

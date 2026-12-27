@@ -30,8 +30,12 @@ Select a profile when creating an identity. Existing identities keep their origi
 For [explicit endpoint trust](../docs/webtty/001-server-trust.md#require-end-to-end-terminal-encryption),
 use `GenerateWebTTYEndpointIdentity()` to create a new identity for this
 build. On a standard build the two endpoints sign with ML-DSA-65 and ECDSA
-P-384. `GenerateEndpoint(CryptoSuiteXWingP256)` keeps X-Wing and uses
-ECDSA P-256 for interoperability. The
+P-384. For a classical signature with X-Wing, use
+`GenerateEndpoint(CryptoSuiteXWingP384)`. The older
+`GenerateWebTTYEndpointIdentityForSuite` helper always pairs the supplied
+envelope with ECDSA P-256.
+
+The
 [HPKE hybrid specification](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)
 is still a draft. Test both endpoints and recording replay before upgrades.
 X-Wing combines ML-KEM-768 and X25519 in HPKE
@@ -66,8 +70,8 @@ exclude any suite unavailable to even one recipient.
 
 ```go
 suite, err := webtty.SelectCryptoSuite(
-    []webtty.CryptoSuiteID{webtty.CryptoSuiteX25519P256, webtty.CryptoSuiteXWingP256},
-    []webtty.CryptoSuiteID{webtty.CryptoSuiteXWingP256},
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteX25519P384, webtty.CryptoSuiteXWingP384},
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteXWingP384},
     webtty.CryptoPolicy{KeyExchange: webtty.PostQuantumRequired},
 )
 ```
@@ -84,7 +88,10 @@ original authorized recipient key and suite for replay.
 
 [Create or import a keyring](../docs/webtty/001-server-trust.md#versioned-endpoint-keys)
 and call `LoadKeyring` for an owner-only file. `Endpoint` resolves a copy
-of a current pair by envelope suite and time. `PublicJSON` exports the
+of a current pair by envelope suite and time. With multiple signers, use
+`Select` with the complete suite ID. `AddSessionSignerForSuite` adds an
+independent ECDSA signer to a composite identity. The original
+`AddSessionSigner` method selects P-256. `PublicJSON` exports the
 signed public history. An enrollment must bind the ID, usage and initial
 fingerprint to the authorized principal through a trusted channel.
 

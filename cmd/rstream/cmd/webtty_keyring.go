@@ -23,7 +23,7 @@ func newWebTTYKeyringCommand() *cobra.Command {
 		{"create", "Create a private keyring in a new file"},
 		{"import", "Import a version 1 endpoint identity into a new keyring"},
 		{"accept", "Verify and install a signed public history update"},
-		{"add-signer", "Add an independent ECDSA P-256 session signer"},
+		{"add-signer", "Add an independent classical ECDSA session signer"},
 		{"add-recipient", "Add an envelope algorithm"},
 		{"rotate-key", "Replace a single key and retain archive access"},
 		{"revoke-key", "Remove a secondary signer or erase a recipient from this keyring"},
@@ -43,10 +43,12 @@ func newWebTTYKeyringCommand() *cobra.Command {
 		switch op.name {
 		case "add-recipient":
 			cmd.Flags().String("encryption", "", "encryption key algorithm to add")
+		case "add-signer":
+			cmd.Flags().String("signature", "ecdsa-p384-sha384", "session signing algorithm (ecdsa-p384-sha384, ecdsa-p256-sha256)")
 		case "rotate-key", "revoke-key":
 			cmd.Flags().String("key-id", "", "public key ID to change")
 		case "create", "rotate":
-			cmd.Flags().StringSlice("signing", nil, "signing algorithms, primary first (mldsa65-ecdsa-p384-sha512, ecdsa-p256-sha256)")
+			cmd.Flags().StringSlice("signing", nil, "signing algorithms, primary first (mldsa65-ecdsa-p384-sha512, ecdsa-p384-sha384, ecdsa-p256-sha256)")
 			cmd.Flags().StringSlice("encryption", nil, "encryption key algorithms for the new generation")
 		case "import":
 			cmd.Flags().String("source", "", "existing private endpoint identity file")
@@ -145,7 +147,12 @@ func runWebTTYKeyring(cmd *cobra.Command, _ []string) error {
 func newWebTTYKeyringRevision(cmd *cobra.Command, current *webtty.Keyring, now time.Time) (*webtty.Keyring, error) {
 	switch cmd.Name() {
 	case "add-signer":
-		return current.AddSessionSigner(now)
+		algorithm, _ := cmd.Flags().GetString("signature")
+		suite, err := webTTYSignatureAlgorithm(algorithm)
+		if err != nil {
+			return nil, err
+		}
+		return current.AddSessionSignerForSuite(suite, now)
 	case "add-recipient":
 		name, _ := cmd.Flags().GetString("encryption")
 		if name == "" {

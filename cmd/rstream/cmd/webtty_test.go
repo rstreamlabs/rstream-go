@@ -4121,7 +4121,7 @@ func TestWebTTYClientOpensWorkspaceManagedE2ERuntime(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P384)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -4253,7 +4253,7 @@ func TestWebTTYServerCommandAcceptsWorkspaceManagedDeviceCredential(t *testing.T
 	if err != nil {
 		t.Fatalf("LoadOrCreateWebTTYEndpointIdentityFile() error = %v", err)
 	}
-	material, err := generateWorkspaceDeviceMaterial(workspaceID, workspaceDeviceKindCLI, "Local CLI")
+	material, err := generateWorkspaceDeviceForSuite(workspaceID, workspaceDeviceKindCLI, "Local CLI", webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM, webtty.SignatureSuiteECDSAP256SHA256)
 	if err != nil {
 		t.Fatalf("generateWorkspaceDeviceMaterial() error = %v", err)
 	}

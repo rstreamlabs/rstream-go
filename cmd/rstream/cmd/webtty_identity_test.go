@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 func newTestWebTTYIdentityCreateCommand(output *bytes.Buffer) *cobra.Command {
 	cmd := &cobra.Command{Use: "create"}
 	cmd.Flags().String("name", "", "")
+	cmd.Flags().String("crypto-profile", "default", "")
+	cmd.Flags().String("signature", "", "")
 	cmd.Flags().String("identity-file", "", "")
 	cmd.Flags().Bool("endpoint-identity", false, "")
 	cmd.Flags().StringP("output", "o", "text", "")
@@ -524,4 +527,54 @@ func testKnownServerKey(t *testing.T) (string, string) {
 	publicKey := webtty.EncodeE2EKeyMaterial(identity.PublicKey)
 	keyID := webtty.EncodeE2EKeyMaterial(identity.KeyID)
 	return publicKey, keyID + ":" + publicKey
+}
+
+func TestWebTTYIdentitySignatureFIPSCompatible(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.json")
+	create := func(profile, signature string, wantError bool) {
+		t.Helper()
+		cmd := newTestWebTTYIdentityCreateCommand(&bytes.Buffer{})
+		for name, value := range map[string]string{"identity-file": path, "crypto-profile": profile, "signature": signature} {
+			if value != "" {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := runWebTTYIdentityCreate(cmd); (err != nil) != wantError {
+			t.Fatalf("profile %q signature %q: unexpected result: %v", profile, signature, err)
+		}
+	}
+	check := func(want webtty.SignatureSuite) []byte {
+		t.Helper()
+		identity, err := webtty.LoadWebTTYEndpointIdentityFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := webtty.SigningSuite(identity.Signing.PublicKey); err != nil || got != want {
+			t.Fatalf("signing suite = %v, %v, want %v", got, err, want)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	create("fips-compatible", "mldsa65-ecdsa-p384-sha512", true)
+	create("fips-compatible", "", false)
+	original := check(webtty.SignatureSuiteECDSAP384SHA384)
+	create("fips-compatible", "ecdsa-p384-sha384", false)
+	create("fips-compatible", "ecdsa-p256-sha256", true)
+	if !bytes.Equal(original, check(webtty.SignatureSuiteECDSAP384SHA384)) {
+		t.Fatal("changed P-384 identity")
+	}
+	path = filepath.Join(t.TempDir(), "legacy.json")
+	create("fips-compatible", "ecdsa-p256-sha256", false)
+	legacy := check(webtty.SignatureSuiteECDSAP256SHA256)
+	create("", "", false)
+	create("fips-compatible", "", true)
+	create("fips-compatible", "ecdsa-p256-sha256", false)
+	if !bytes.Equal(legacy, check(webtty.SignatureSuiteECDSAP256SHA256)) {
+		t.Fatal("changed legacy identity")
+	}
 }

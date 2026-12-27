@@ -4,7 +4,11 @@ package webtty
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"io"
 )
@@ -14,7 +18,7 @@ const compositePublicSize = 2049
 var errSigningSuite = errors.New("invalid or unsupported WebTTY signature suite")
 
 func supportedSignatureSuite(s SignatureSuite) bool {
-	return s == SignatureSuiteECDSAP256SHA256 || (s == SignatureSuiteMLDSA65ECDSAP384SHA512 && compositeAvailable)
+	return s == SignatureSuiteECDSAP256SHA256 || s == SignatureSuiteECDSAP384SHA384 || (s == SignatureSuiteMLDSA65ECDSAP384SHA512 && compositeAvailable)
 }
 
 // SigningSuite validates a public key before returning its unambiguous
@@ -26,17 +30,49 @@ func SigningSuite(public []byte) (SignatureSuite, error) {
 		}
 		return SignatureSuiteMLDSA65ECDSAP384SHA512, nil
 	}
-	if _, err := ParseWebTTYSigningPublicKey(public); err != nil {
+	key, err := ParseWebTTYSigningPublicKey(public)
+	if err != nil {
 		return 0, err
 	}
-	return SignatureSuiteECDSAP256SHA256, nil
+	return ecdsaSuite(key.Curve), nil
+}
+
+func ecdsaSuite(curve elliptic.Curve) SignatureSuite {
+	switch curve {
+	case elliptic.P256():
+		return SignatureSuiteECDSAP256SHA256
+	case elliptic.P384():
+		return SignatureSuiteECDSAP384SHA384
+	default:
+		return 0
+	}
+}
+
+func signatureHash(s SignatureSuite, message []byte) []byte {
+	if s == SignatureSuiteECDSAP384SHA384 {
+		digest := sha512.Sum384(message)
+		return digest[:]
+	}
+	digest := sha256.Sum256(message)
+	return digest[:]
+}
+
+func validDigestSize(s SignatureSuite, digest []byte) bool {
+	if s == SignatureSuiteECDSAP384SHA384 {
+		return len(digest) == sha512.Size384
+	}
+	return supportedSignatureSuite(s) && len(digest) == sha256.Size
 }
 
 // GenerateSigningIdentity creates a fresh signing identity for the selected suite.
 func GenerateSigningIdentity(suite SignatureSuite) (*WebTTYSigningIdentity, error) {
 	switch suite {
-	case SignatureSuiteECDSAP256SHA256:
-		key, err := GenerateWebTTYSigningKey()
+	case SignatureSuiteECDSAP256SHA256, SignatureSuiteECDSAP384SHA384:
+		curve := elliptic.P256()
+		if suite == SignatureSuiteECDSAP384SHA384 {
+			curve = elliptic.P384()
+		}
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -50,8 +86,12 @@ func GenerateSigningIdentity(suite SignatureSuite) (*WebTTYSigningIdentity, erro
 
 func signingIdentityFromKey(private []byte, suite SignatureSuite) (*WebTTYSigningIdentity, error) {
 	switch suite {
-	case SignatureSuiteECDSAP256SHA256:
-		return webTTYSigningIdentityFromPrivateKeyDER(private)
+	case SignatureSuiteECDSAP256SHA256, SignatureSuiteECDSAP384SHA384:
+		key, err := ParseWebTTYSigningPrivateKey(private)
+		if err != nil || ecdsaSuite(key.Curve) != suite {
+			return nil, errSigningSuite
+		}
+		return webTTYSigningIdentityFromPrivateKey(key)
 	case SignatureSuiteMLDSA65ECDSAP384SHA512:
 		return compositeIdentity(private)
 	default:
@@ -60,12 +100,13 @@ func signingIdentityFromKey(private []byte, suite SignatureSuite) (*WebTTYSignin
 }
 
 func signIdentityDigest(random io.Reader, identity WebTTYSigningIdentity, digest []byte) ([]byte, []byte, error) {
-	if len(digest) != sha256.Size {
-		return nil, nil, errSigningSuite
-	}
+
 	suite, err := SigningSuite(identity.PublicKey)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !validDigestSize(suite, digest) {
+		return nil, nil, errSigningSuite
 	}
 	if suite == SignatureSuiteMLDSA65ECDSAP384SHA512 {
 		if err := validateWebTTYSigningIdentity(identity); err != nil {
@@ -82,10 +123,10 @@ func signIdentityDigest(random io.Reader, identity WebTTYSigningIdentity, digest
 }
 
 func verifyIdentityDigest(public, digest, signature []byte) error {
-	if len(digest) != sha256.Size {
-		return errSigningSuite
-	}
 	if len(public) == compositePublicSize {
+		if len(digest) != sha256.Size {
+			return errSigningSuite
+		}
 		return verifyComposite(public, append(WebTTYSigningKeyID(public), digest...), signature)
 	}
 	return verifyWebTTYProofTranscript(public, digest, signature)

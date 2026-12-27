@@ -34,6 +34,7 @@ const (
 type SignatureSuite pb.SignatureSuite
 
 const (
+	SignatureSuiteECDSAP384SHA384        SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P384_SHA384)
 	SignatureSuiteECDSAP256SHA256        SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_ECDSA_P256_SHA256)
 	SignatureSuiteMLDSA65ECDSAP384SHA512 SignatureSuite = SignatureSuite(pb.SignatureSuite_SIGNATURE_SUITE_MLDSA65_ECDSA_P384_SHA512)
 )
@@ -104,9 +105,18 @@ func (t ClientProofTranscript) CanonicalBytes() []byte {
 	return out
 }
 
+// Hash returns the original SHA-256 transcript digest. For a negotiated
+// signature use HashForSuite with the authenticated selection.
 func (t ClientProofTranscript) Hash() []byte {
-	digest := sha256.Sum256(t.CanonicalBytes())
-	return cloneBytes(digest[:])
+	return signatureHash(SignatureSuiteECDSAP256SHA256, t.CanonicalBytes())
+}
+
+// HashForSuite returns the client proof digest for the selected signature.
+func (t ClientProofTranscript) HashForSuite(suite SignatureSuite) ([]byte, error) {
+	if !supportedSignatureSuite(suite) {
+		return nil, errSigningSuite
+	}
+	return signatureHash(suite, t.CanonicalBytes()), nil
 }
 
 type ServerProofTranscript struct {
@@ -148,11 +158,17 @@ func (t ServerProofTranscript) CanonicalBytes() []byte {
 	return out
 }
 
+// Hash uses SHA-384 for a server hello selecting standalone P-384. Legacy
+// hellos and the composite signature use the SHA-256 transcript digest.
 func (t ServerProofTranscript) Hash() []byte {
-	digest := sha256.Sum256(t.CanonicalBytes())
-	return cloneBytes(digest[:])
+	if len(t.SignatureSuites) == 1 && t.SignatureSuites[0] == SignatureSuiteECDSAP384SHA384 {
+		return signatureHash(SignatureSuiteECDSAP384SHA384, t.CanonicalBytes())
+	}
+	return signatureHash(SignatureSuiteECDSAP256SHA256, t.CanonicalBytes())
 }
 
+// GenerateWebTTYSigningKey retains the original P-256 key format.
+// Use GenerateSigningIdentity to select a signing algorithm.
 func GenerateWebTTYSigningKey() (*ecdsa.PrivateKey, error) {
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -219,19 +235,33 @@ func WebTTYSigningKeyID(publicKeyDER []byte) []byte {
 }
 
 func SignWebTTYClientProofTranscript(random io.Reader, privateKey *ecdsa.PrivateKey, transcript ClientProofTranscript) ([]byte, []byte, error) {
-	return signWebTTYProofTranscript(random, privateKey, transcript.Hash())
+	if err := validateWebTTYSigningPrivateKey(privateKey); err != nil {
+		return nil, nil, err
+	}
+	return signWebTTYProofTranscript(random, privateKey, signatureHash(ecdsaSuite(privateKey.Curve), transcript.CanonicalBytes()))
 }
 
 func VerifyWebTTYClientProofTranscript(publicKeyDER []byte, transcript ClientProofTranscript, signature []byte) error {
-	return verifyIdentityDigest(publicKeyDER, transcript.Hash(), signature)
+	suite, err := SigningSuite(publicKeyDER)
+	if err != nil {
+		return err
+	}
+	return verifyIdentityDigest(publicKeyDER, signatureHash(suite, transcript.CanonicalBytes()), signature)
 }
 
 func SignWebTTYServerProofTranscript(random io.Reader, privateKey *ecdsa.PrivateKey, transcript ServerProofTranscript) ([]byte, []byte, error) {
-	return signWebTTYProofTranscript(random, privateKey, transcript.Hash())
+	if err := validateWebTTYSigningPrivateKey(privateKey); err != nil {
+		return nil, nil, err
+	}
+	return signWebTTYProofTranscript(random, privateKey, signatureHash(ecdsaSuite(privateKey.Curve), transcript.CanonicalBytes()))
 }
 
 func VerifyWebTTYServerProofTranscript(publicKeyDER []byte, transcript ServerProofTranscript, signature []byte) error {
-	return verifyIdentityDigest(publicKeyDER, transcript.Hash(), signature)
+	suite, err := SigningSuite(publicKeyDER)
+	if err != nil {
+		return err
+	}
+	return verifyIdentityDigest(publicKeyDER, signatureHash(suite, transcript.CanonicalBytes()), signature)
 }
 
 func HashWebTTYConfig(config *pb.Config) ([]byte, error) {
@@ -256,8 +286,8 @@ func signWebTTYProofTranscript(random io.Reader, privateKey *ecdsa.PrivateKey, t
 	if err := validateWebTTYSigningPrivateKey(privateKey); err != nil {
 		return nil, nil, err
 	}
-	if len(transcriptHash) != sha256.Size {
-		return nil, nil, fmt.Errorf("WebTTY proof transcript hash must be %d bytes", sha256.Size)
+	if !validDigestSize(ecdsaSuite(privateKey.Curve), transcriptHash) {
+		return nil, nil, errSigningSuite
 	}
 	if random == nil {
 		random = rand.Reader
@@ -270,14 +300,12 @@ func signWebTTYProofTranscript(random io.Reader, privateKey *ecdsa.PrivateKey, t
 }
 
 func verifyWebTTYProofTranscript(publicKeyDER []byte, transcriptHash []byte, signature []byte) error {
-	if len(transcriptHash) != sha256.Size {
-		return fmt.Errorf("WebTTY proof transcript hash must be %d bytes", sha256.Size)
-	}
+
 	publicKey, err := ParseWebTTYSigningPublicKey(publicKeyDER)
 	if err != nil {
 		return err
 	}
-	if !ecdsa.VerifyASN1(publicKey, transcriptHash, signature) {
+	if !validDigestSize(ecdsaSuite(publicKey.Curve), transcriptHash) || !ecdsa.VerifyASN1(publicKey, transcriptHash, signature) {
 		return errors.New("invalid WebTTY proof signature")
 	}
 	return nil
@@ -300,9 +328,7 @@ func validateWebTTYSigningPrivateKey(privateKey *ecdsa.PrivateKey) error {
 	if privateKey == nil {
 		return errors.New("missing WebTTY signing private key")
 	}
-	if privateKey.Curve != elliptic.P256() {
-		return errors.New("WebTTY signing private key is not P-256 ECDSA")
-	}
+
 	return validateWebTTYSigningPublicKey(&privateKey.PublicKey)
 }
 
@@ -310,11 +336,11 @@ func validateWebTTYSigningPublicKey(publicKey *ecdsa.PublicKey) error {
 	if publicKey == nil {
 		return errors.New("missing WebTTY signing public key")
 	}
-	if publicKey.Curve != elliptic.P256() {
-		return errors.New("WebTTY signing public key is not P-256 ECDSA")
+	if ecdsaSuite(publicKey.Curve) == 0 {
+		return errors.New("WebTTY signing public key uses an unsupported ECDSA curve")
 	}
 	if _, err := publicKey.Bytes(); err != nil {
-		return errors.New("WebTTY signing public key is not on P-256")
+		return errors.New("WebTTY signing public key is not on its curve")
 	}
 	return nil
 }

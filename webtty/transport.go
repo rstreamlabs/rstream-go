@@ -116,6 +116,10 @@ func newWebTransportMessageConn(session *webtransport.Session, stream *webtransp
 }
 
 func (c *webTransportMessageConn) Close() error {
+	return c.closeWithReason("")
+}
+
+func (c *webTransportMessageConn) closeWithReason(reason string) error {
 	var err error
 	c.closeOnce.Do(func() {
 		if c.stream != nil {
@@ -125,7 +129,7 @@ func (c *webTransportMessageConn) Close() error {
 			// CloseWithError waits for the peer to acknowledge the WebTransport
 			// session close. The transport owns that eventual teardown; a message
 			// connection Close must release WebTTY lifecycle cleanup immediately.
-			go func() { _ = c.session.CloseWithError(0, "") }()
+			go func() { _ = c.session.CloseWithError(0, reason) }()
 		}
 	})
 	return err

@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	p384FileSuffix                         = "-ecdsa-p384-sha384-v1"
 	compositeFileSuffix                    = "-mldsa65-ecdsa-p384-sha512-v1"
 	WebTTYEndpointIdentityFileVersion      = 1
 	WebTTYEndpointIdentityCryptoSuite      = "webtty-endpoint-x25519-ecdsa-p256-v1"
@@ -62,7 +63,7 @@ func DefaultEndpointSuite() CryptoSuite {
 		suite, _ := lookupCryptoSuite(CryptoSuiteXWingComposite)
 		return suite
 	}
-	suite, _ := lookupCryptoSuite(CryptoSuiteP256P256)
+	suite, _ := lookupCryptoSuite(CryptoSuiteP256P384)
 	return suite
 }
 
@@ -70,8 +71,8 @@ func GenerateWebTTYEndpointIdentity() (*WebTTYEndpointIdentity, error) {
 	return GenerateEndpoint(DefaultEndpointSuite().ID)
 }
 
-// GenerateWebTTYEndpointIdentityForSuite creates an endpoint identity for an
-// explicit E2E suite. It lets standard builds interoperate with FIPS peers.
+// GenerateWebTTYEndpointIdentityForSuite pairs an explicit key envelope with
+// ECDSA P-256 for compatibility. Use GenerateEndpoint to choose the signature.
 func GenerateWebTTYEndpointIdentityForSuite(suite KeyEnvelopeSuite) (*WebTTYEndpointIdentity, error) {
 	return generateEndpoint(suite, SignatureSuiteECDSAP256SHA256)
 }
@@ -122,7 +123,9 @@ func EncodeWebTTYEndpointIdentityJSON(identity WebTTYEndpointIdentity) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	if len(identity.Signing.PublicKey) == compositePublicSize {
+	if suite, _ := SigningSuite(identity.Signing.PublicKey); suite == SignatureSuiteECDSAP384SHA384 {
+		cryptoSuite = strings.TrimSuffix(cryptoSuite, "-ecdsa-p256-v1") + p384FileSuffix
+	} else if suite == SignatureSuiteMLDSA65ECDSAP384SHA512 {
 		cryptoSuite = strings.TrimSuffix(cryptoSuite, "-ecdsa-p256-v1") + compositeFileSuffix
 	}
 	doc := WebTTYEndpointIdentityFile{
@@ -158,7 +161,10 @@ func DecodeWebTTYEndpointIdentityJSON(data []byte) (*WebTTYEndpointIdentity, err
 	}
 	fileSuite := doc.CryptoSuite
 	signature := SignatureSuiteECDSAP256SHA256
-	if strings.HasSuffix(fileSuite, compositeFileSuffix) {
+	if strings.HasSuffix(fileSuite, p384FileSuffix) {
+		signature = SignatureSuiteECDSAP384SHA384
+		fileSuite = strings.TrimSuffix(fileSuite, p384FileSuffix) + "-ecdsa-p256-v1"
+	} else if strings.HasSuffix(fileSuite, compositeFileSuffix) {
 		signature = SignatureSuiteMLDSA65ECDSAP384SHA512
 		fileSuite = strings.TrimSuffix(fileSuite, compositeFileSuffix) + "-ecdsa-p256-v1"
 	}

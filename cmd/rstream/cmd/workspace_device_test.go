@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -48,6 +49,18 @@ func setWorkspaceDeviceTestHome(t *testing.T, home string) {
 	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+}
+
+func generateWorkspaceDeviceMaterial(workspaceID string, kind string, label string, requestedWebTTYSuite ...webtty.KeyEnvelopeSuite) (*workspaceDeviceMaterial, error) {
+	var suite webtty.KeyEnvelopeSuite
+	if len(requestedWebTTYSuite) > 0 {
+		suite = requestedWebTTYSuite[0]
+	}
+	signature := webtty.SignatureSuiteECDSAP384SHA384
+	if suite == webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM {
+		signature = webtty.SignatureSuiteMLDSA65ECDSAP384SHA512
+	}
+	return generateWorkspaceDeviceForSuite(workspaceID, kind, label, suite, signature)
 }
 
 func TestWorkspaceDeviceMaterialSignsKind(t *testing.T) {
@@ -1522,7 +1535,7 @@ func parseWorkspaceDevicePublicKey(t *testing.T, encoded string) workspaceTestVe
 		t.Fatalf("parse public key: %v", err)
 	}
 	publicKey, ok := key.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	if !ok || (publicKey.Curve != elliptic.P256() && publicKey.Curve != elliptic.P384()) {
 		t.Fatalf("unexpected public key: %T", key)
 	}
 	return workspaceTestVerifier{classical: publicKey}
@@ -1563,5 +1576,51 @@ func verifyWorkspaceDeviceSignature(t *testing.T, key workspaceTestVerifier, pay
 	if key.composite != "" {
 		return verifyHybridWorkspaceSignature(key.composite, []byte(canonical), signature)
 	}
+	if key.classical.Curve == elliptic.P384() {
+		h := sha512.Sum384([]byte(canonical))
+		return ecdsa.VerifyASN1(key.classical, h[:], rawSignature)
+	}
 	return ecdsa.VerifyASN1(key.classical, digest[:], rawSignature)
+}
+
+func TestWorkspaceDeviceSignatureSelection(t *testing.T) {
+	const envelope = webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce
+	const hybrid = webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM
+	const p256 = webtty.SignatureSuiteECDSAP256SHA256
+	const p384 = webtty.SignatureSuiteECDSAP384SHA384
+	const composite = webtty.SignatureSuiteMLDSA65ECDSAP384SHA512
+	legacy, err := generateWorkspaceDeviceForSuite("workspace", workspaceDeviceKindCLI, "old", envelope, p256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		previous  *workspaceDeviceFile
+		suite     webtty.KeyEnvelopeSuite
+		signature string
+		want      webtty.SignatureSuite
+	}{
+		{"new classical", nil, envelope, "", p384},
+		{"keep P-256 on rotation", &legacy.file, envelope, "", p256},
+		{"upgrade on request", &legacy.file, envelope, "ecdsa-p384-sha384", p384},
+		{"explicit legacy", nil, envelope, "ecdsa-p256-sha256", p256},
+		{"new hybrid", nil, hybrid, "", composite},
+		{"reject classical in hybrid", nil, hybrid, "ecdsa-p384-sha384", 0},
+		{"reject composite in classical", nil, envelope, "mldsa65-ecdsa-p384-sha512", 0},
+		{"reject unknown", nil, envelope, "ecdsa", 0},
+		{"reject corrupt stored public key", &workspaceDeviceFile{PublicSigningKey: "invalid!"}, envelope, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			cmd.Flags().String("signature", "", "")
+			if tc.signature != "" {
+				if err := cmd.Flags().Set("signature", tc.signature); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := workspaceDeviceSignature(cmd, tc.suite, tc.previous); got != tc.want || (err != nil) != (tc.want == 0) {
+				t.Fatalf("got %d, %v, want %d", got, err, tc.want)
+			}
+		})
+	}
 }

@@ -259,7 +259,7 @@ func (c *clientRuntime) clientHello(transport WebTTYTransport) (*pb.ClientHello,
 		if err != nil {
 			return nil, err
 		}
-		if suite.ID != CryptoSuiteXWingComposite || cfg.Attach != nil {
+		if (suite.ID != CryptoSuiteXWingComposite && suite.Signature != SignatureSuiteECDSAP384SHA384) || cfg.Attach != nil {
 			if transport == WebTTYTransportWebTransport {
 				return &pb.ClientHello{ProtocolVersion: pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1}, nil
 			}

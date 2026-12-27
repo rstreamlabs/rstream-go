@@ -184,9 +184,9 @@ func workspaceServerIdentity(path string, trust *workspaceServerTrustMaterial) (
 	if err != nil {
 		return nil, err
 	}
-	signature := webtty.SignatureSuiteECDSAP256SHA256
-	if trust.device.hybrid() {
-		signature = webtty.SignatureSuiteMLDSA65ECDSAP384SHA512
+	signature, err := trust.device.signingSuite()
+	if err != nil {
+		return nil, err
 	}
 	return webtty.LoadOrCreateEndpointFile(path, suite, signature)
 }
@@ -398,7 +398,7 @@ func validateWorkspacePrivateBundle(bundle *workspacePrivateBundle, keysetID str
 	if bundle.Version == 2 && bundle.CryptoSuite == workspaceHybridSuite {
 		return validateHybridWorkspaceBundle(bundle)
 	}
-	signingKey, err := workspaceP256SigningKeyFromJWK(bundle.SigningPrivateKeyJWK)
+	signingKey, err := workspaceECDSASigningKeyFromJWK(bundle.SigningPrivateKeyJWK)
 	if err != nil {
 		return err
 	}

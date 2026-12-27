@@ -55,7 +55,7 @@ func TestCryptoSuiteCatalogue(t *testing.T) {
 }
 
 // Exercise every pair of nonempty offers against the independent policy axes.
-// Lists specify the expected order for the server order 1,2,3,4,5,6.
+// Lists specify the expected order for the server order 1 through 9.
 func TestCryptoSuitePolicyMatrix(t *testing.T) {
 	const (
 		prefer  = PostQuantumPreferred
@@ -66,19 +66,19 @@ func TestCryptoSuitePolicyMatrix(t *testing.T) {
 		exchange, authentication PostQuantumPolicy
 		order                    []CryptoSuiteID
 	}{
-		{prefer, prefer, []CryptoSuiteID{4, 3, 5, 6, 1, 2}},
+		{prefer, prefer, []CryptoSuiteID{4, 7, 3, 5, 6, 8, 9, 1, 2}},
 		{prefer, require, []CryptoSuiteID{4, 5, 6}},
-		{prefer, disable, []CryptoSuiteID{3, 1, 2}},
-		{require, prefer, []CryptoSuiteID{4, 3}},
+		{prefer, disable, []CryptoSuiteID{7, 3, 8, 9, 1, 2}},
+		{require, prefer, []CryptoSuiteID{4, 7, 3}},
 		{require, require, []CryptoSuiteID{4}},
-		{require, disable, []CryptoSuiteID{3}},
-		{disable, prefer, []CryptoSuiteID{5, 6, 1, 2}},
+		{require, disable, []CryptoSuiteID{7, 3}},
+		{disable, prefer, []CryptoSuiteID{5, 6, 8, 9, 1, 2}},
 		{disable, require, []CryptoSuiteID{5, 6}},
-		{disable, disable, []CryptoSuiteID{1, 2}},
+		{disable, disable, []CryptoSuiteID{8, 9, 1, 2}},
 	}
-	var offers [64][]CryptoSuiteID
+	offers := make([][]CryptoSuiteID, 1<<len(CryptoSuites()))
 	for mask := range offers {
-		for id := CryptoSuiteID(1); id <= 6; id++ {
+		for id := CryptoSuiteID(1); id <= CryptoSuiteID(len(CryptoSuites())); id++ {
 			if mask&(1<<(id-1)) != 0 {
 				offers[mask] = append(offers[mask], id)
 			}

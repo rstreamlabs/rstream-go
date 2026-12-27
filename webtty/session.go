@@ -130,7 +130,7 @@ func (r *sessionOpenResources) close() {
 
 const managedAttachUnsupportedMessage = "managed WebTTY attach is handled by the rstream engine; direct WebTTY servers accept only new Open sessions"
 
-var errWebTTYKnownEndpointRequired = errors.New("WebTTY requires a known server endpoint identity and authenticated negotiation")
+var errWebTTYKnownEndpointRequired = errors.New("WebTTY server requires authenticated E2E with a known server endpoint identity and authenticated negotiation")
 
 var errSessionOperationTimeout = errors.New("operation timeout")
 
@@ -349,7 +349,7 @@ func (s *session) readInitialMessageIfNeeded() (*pb.Message, error) {
 		if err != nil {
 			return nil, err
 		}
-		negotiated = suite.ID == CryptoSuiteXWingComposite
+		negotiated = suite.ID == CryptoSuiteXWingComposite || suite.Signature == SignatureSuiteECDSAP384SHA384
 	} else if s.cfg.CryptoPolicy.configured() {
 		return nil, ErrNoCryptoSuite
 	}
@@ -376,6 +376,11 @@ func (s *session) readInitialMessageIfNeeded() (*pb.Message, error) {
 	if negotiated {
 		if msg.GetClientHello() == nil {
 			_ = s.sendError(errWebTTYKnownEndpointRequired)
+			// The WebTransport close capsule can arrive before the stream's last
+			// message. Repeat only this public protocol reason on the session.
+			if conn, ok := s.conn.(*webTransportMessageConn); ok {
+				_ = conn.closeWithReason(errWebTTYKnownEndpointRequired.Error())
+			}
 			return nil, errWebTTYKnownEndpointRequired
 		}
 		if err := s.negotiate(msg.GetClientHello(), time.Now()); err != nil {

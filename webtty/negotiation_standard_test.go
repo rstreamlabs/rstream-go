@@ -29,12 +29,20 @@ func negotiationRing(t *testing.T) *Keyring {
 
 func TestWebTTYSessionPolicyChange(t *testing.T) {
 	serverKeys, clientKeys := negotiationRing(t), negotiationRing(t)
+	now := time.Now()
+	for _, keys := range []**Keyring{&serverKeys, &clientKeys} {
+		updated, err := (*keys).AddSessionSignerForSuite(SignatureSuiteECDSAP384SHA384, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*keys = updated
+	}
 	pin, err := ParsePublicKeyring(keyringPublic(t, serverKeys))
 	if err != nil {
 		t.Fatal(err)
 	}
 	authorized := make(map[string][]byte)
-	for _, id := range []CryptoSuiteID{1, 4} {
+	for _, id := range []CryptoSuiteID{1, 4, 7} {
 		client, err := clientKeys.PublicFor(id, time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -62,7 +70,9 @@ func TestWebTTYSessionPolicyChange(t *testing.T) {
 		policy CryptoPolicy
 	}{
 		{4, CryptoPolicy{}},
-		{3, CryptoPolicy{Authentication: PostQuantumDisabled}},
+		{7, CryptoPolicy{Authentication: PostQuantumDisabled}},
+		{3, CryptoPolicy{Suites: []CryptoSuiteID{3}}},
+		{8, CryptoPolicy{KeyExchange: PostQuantumDisabled, Authentication: PostQuantumDisabled}},
 		{5, CryptoPolicy{KeyExchange: PostQuantumDisabled}},
 		{1, CryptoPolicy{Suites: []CryptoSuiteID{1}}},
 		{4, CryptoPolicy{Authentication: PostQuantumRequired, KeyExchange: PostQuantumRequired}},
