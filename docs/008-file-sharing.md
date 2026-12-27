@@ -39,6 +39,12 @@ files belong to its sidecar.
 The share reads the directory live. Changes appear on refresh and can affect
 a download in progress. Use `--no-retry` to stop after a disconnect.
 
+The interactive terminal (`--output xterm`) keeps the status rows in place
+while connecting and reconnecting. The backend, mode and any configured
+username appear immediately. The access policy and forwarding address show
+`-` until the tunnel is online. As in `rstream forward`, the `update` row turns
+yellow when the Engine reports a newer CLI build.
+
 File sharing is unavailable in the restricted FIPS build for both WebDAV and WebRTC, including the WebTTY filesystem. See the [FIPS compatibility table](017-fips-140-3-profile.md#file-sharing-compatibility).
 
 ## Share without a public hostname

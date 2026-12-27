@@ -113,7 +113,7 @@ func TestRunHealthyEngineAndConcurrentResourceOwnership(t *testing.T) {
 					return
 				}
 				checks := checksByName(report)
-				if checks["tls"].Status != doctor.StatusPass || checks["engine"].Status != doctor.StatusPass || checks["tunnel_transport"].Details["selectedMode"] != "tls" {
+				if checks["tls"].Status != doctor.StatusPass || checks["tls"].Details["alpn"] != "rstrm/1" || checks["engine"].Status != doctor.StatusPass || checks["tunnel_transport"].Details["selectedMode"] != "tls" {
 					t.Errorf("transport checks: %+v", checks)
 				}
 				data, err := json.Marshal(report)
@@ -337,6 +337,56 @@ func TestRunMTLSUsesDiscoveredAPIAndRespectsRestrictedPermissions(t *testing.T) 
 			}
 			if discoveryCalls.Load() != 1 || controlPlaneCalls.Load() != 0 || apiCalls.Load() != tc.apiCalls {
 				t.Fatalf("discovery=%d control plane=%d API=%d", discoveryCalls.Load(), controlPlaneCalls.Load(), apiCalls.Load())
+			}
+		})
+	}
+}
+
+func TestRunHTTPReadyWithoutTunnelALPN(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/api/health/live":
+			_, _ = io.WriteString(w, `{"status":"live"}`)
+		case "/api/health/ready":
+			_, _ = io.WriteString(w, `{"status":"ready"}`)
+		case "/api/clients", "/api/tunnels":
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			t.Errorf("unexpected probe: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	server.TLS = &tls.Config{NextProtos: []string{}}
+	server.StartTLS()
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	for _, mode := range []string{"tls", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			var transport rstream.Dialer = &rstream.Transport{}
+			if mode == "auto" {
+				auto := &rstream.AutoTransport{TLS: &rstream.Transport{}, QUIC: &rstream.QUICTransport{ForceIPv6: rstream.BoolPtr(true)}}
+				defer auto.Close()
+				transport = auto
+			}
+			resolved := config.Resolved{Engine: strings.TrimPrefix(server.URL, "https://"), Token: "fixture", ContextName: "local", Context: &config.Context{Name: "local"}, Transport: transport, TLSClientConfig: &tls.Config{RootCAs: roots}}
+			report, err := doctor.Run(t.Context(), resolved, doctor.Options{})
+			if err != nil {
+				t.Fatalf("missing ALPN should only warn: %v, %+v", err, report.Checks)
+			}
+			checks := checksByName(report)
+			probe, selection := checks["tls"], checks["tunnel_transport"]
+			alpn, present := probe.Details["alpn"]
+			if probe.Status != doctor.StatusWarn || !present || alpn != "" || !strings.Contains(probe.Message, "rstrm/1") {
+				t.Errorf("TLS check = %+v", probe)
+			}
+			if selection.Status != doctor.StatusWarn || selection.Details["selectedMode"] != "tls" || !strings.Contains(selection.Message, "unverified") {
+				t.Errorf("tunnel check = %+v", selection)
+			}
+			if _, deep := checks["tunnel_creation"]; deep || checks["engine"].Status != doctor.StatusPass || requests.Swap(0) != 4 {
+				t.Errorf("expected HTTP readiness and inventory only: %+v", checks)
 			}
 		})
 	}

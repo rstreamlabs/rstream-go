@@ -53,6 +53,12 @@ probes. With mTLS, the standard probe verifies the transport, discovers the dedi
 The restricted FIPS build also validates its cryptographic runtime before
 starting diagnostics.
 
+After a successful TLS handshake, the `tls` check reports the negotiated
+application protocol in `details.alpn`. An empty value warns that the peer
+did not negotiate `rstrm/1`. When TLS is selected, `tunnel_transport` also
+warns. The `engine` check can still pass because it uses the HTTP API.
+Neither the handshake nor the HTTP checks open a native control channel.
+
 For a CLI run and its exit status, see
 [product troubleshooting](https://rstream.io/docs/support/troubleshooting).
 

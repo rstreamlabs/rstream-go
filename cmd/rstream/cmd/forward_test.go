@@ -76,6 +76,12 @@ func TestForwardJSONAndNoneOutput(t *testing.T) {
 	if got := out.String(); got != wantStatus {
 		t.Fatalf("JSON status output = %s, want %s", got, wantStatus)
 	}
+	out.Reset()
+	status.Update = rstream.StringPtr("Please update!")
+	ctx.setStatus(status)
+	if !strings.Contains(out.String(), `"update":"Please update!"`) {
+		t.Fatalf("missing plain update in JSON status %q", out.String())
+	}
 	ctx.addConn(forwardConnInfo{Active: false, Date: time.Unix(0, 0).UTC()})
 	ctx.closeConn(2)
 	got := out.String()
@@ -86,7 +92,7 @@ func TestForwardJSONAndNoneOutput(t *testing.T) {
 	}
 	out.Reset()
 	ctx.OutputFormat = forwardOutputFormatNone
-	ctx.setStatus(forwardStatus{Status: rstream.StringPtr("hidden")})
+	ctx.setStatus(status)
 	ctx.addConn(forwardConnInfo{Active: true, Date: time.Now()})
 	ctx.closeConn(1)
 	if out.Len() != 0 {

@@ -2,6 +2,11 @@
 
 CLI releases are built as immutable candidates and promoted separately after approval. Build workflows must not publish stable packages as a side effect of an ordinary source check.
 
+Candidate builds compile the checked-in `*.pb.go` files on every platform.
+The [source checks](../workflows/tests.yml) regenerate them with the pinned
+Protobuf tools and reject differences. If a schema changes, commit the
+regenerated files with it before requesting a candidate.
+
 ## Test release archives locally
 
 From the repository root, with Bash, tar and shasum on `PATH`, run

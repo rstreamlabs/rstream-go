@@ -66,6 +66,19 @@ checks both transports independently and warns when only TLS works.
 Its `selectedMode` indicates the expected preference from those probes. The
 actual connection uses the transport that finishes its startup race first.
 
+### Diagnose an unexpected HTTP response
+
+The TLS tunnel transport offers `rstrm/1` through ALPN. In the JSON report,
+check `details.alpn` on the `tls` result. An empty value means the handshake
+succeeded without negotiating a protocol. Even a negotiated `rstrm/1`
+does not confirm native session admission.
+
+If `forward` reports `received HTTP prefix instead of an rstream frame`,
+check the Engine address and ask the network administrator whether the
+connection supports the native protocol. The prefix alone cannot identify
+which service replied. A successful HTTP CONNECT or a healthy Engine HTTP
+API does not establish that a native control channel can open.
+
 ## Engine identity and admission
 
 The agent and Engine use TLS 1.3, either directly over TCP or within QUIC.
