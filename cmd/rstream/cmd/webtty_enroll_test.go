@@ -579,7 +579,7 @@ func testWebTTYCurrentDeviceResolution(t *testing.T, device workspaceDeviceFile,
 	if err != nil {
 		t.Fatalf("workspaceSHA256Base64URL(device trust) error = %v", err)
 	}
-	signature, err := signWorkspacePayload(keysetPrivate, payload)
+	signature, err := signWorkspacePayload(classicalWorkspaceSigner(keysetPrivate), payload)
 	if err != nil {
 		t.Fatalf("signWorkspacePayload(device trust) error = %v", err)
 	}

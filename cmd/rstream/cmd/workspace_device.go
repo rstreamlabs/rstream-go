@@ -32,6 +32,10 @@ import (
 )
 
 const (
+	workspaceHybridDeviceVersion        = 3
+	workspaceHybridServiceVersion       = 4
+	workspaceHybridSuite                = "xwing-hpke-sha256-aes-256-gcm-mldsa65-ecdsa-p384-v2"
+	workspaceHybridEnvelope             = "hpke-xwing-hkdf-sha256-aes-256-gcm-v2"
 	workspaceDeviceFileVersion          = 1
 	workspaceServiceDeviceFileVersion   = 2
 	workspaceDeviceKindCLI              = "cli"
@@ -48,6 +52,7 @@ const (
 )
 
 type workspaceDeviceFile struct {
+	CryptoSuite          string                             `json:"crypto_suite,omitempty"`
 	Version              int                                `json:"version"`
 	Kind                 string                             `json:"kind"`
 	WorkspaceID          string                             `json:"workspace_id"`
@@ -72,6 +77,8 @@ type workspaceDeviceFile struct {
 }
 
 type workspacePrivateBundle struct {
+	EncryptionSeed          string            `json:"encryptionSeed,omitempty"`
+	SigningKey              string            `json:"signingKey,omitempty"`
 	Version                 int               `json:"v"`
 	CryptoSuite             string            `json:"cryptoSuite"`
 	PublicEncryptionKey     string            `json:"publicEncryptionKey"`
@@ -95,7 +102,7 @@ type workspaceECKeyJWK struct {
 
 type workspaceDeviceMaterial struct {
 	file           workspaceDeviceFile
-	signingPrivate *ecdsa.PrivateKey
+	signingPrivate workspaceSigner
 	webttyIdentity *webtty.E2EIdentity
 	proofSignature string
 }
@@ -155,7 +162,7 @@ func init() {
 	workspaceDeviceEnrollCmd.Flags().String("for-token", "", "workspace token ID to provision using owner or admin access")
 	workspaceDeviceEnrollCmd.Flags().String("label", "", "device label")
 	workspaceDeviceEnrollCmd.Flags().String("kind", workspaceDeviceKindCLI, "device kind (cli, agent, service)")
-	workspaceDeviceEnrollCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, fips-compatible)")
+	workspaceDeviceEnrollCmd.Flags().String("crypto-profile", "default", "device and WebTTY cryptographic profile (default, hybrid, classical, fips-compatible)")
 	workspaceDeviceEnrollCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	workspaceDeviceStatusCmd.Flags().String("workspace", "", "workspace ID (defaults to the active project workspace)")
 	workspaceDeviceStatusCmd.Flags().String("for-token", "", "workspace token ID to provision using owner or admin access")
@@ -165,12 +172,24 @@ func init() {
 	workspaceDeviceRotateCmd.Flags().String("for-token", "", "workspace token ID to provision using owner or admin access")
 	workspaceDeviceRotateCmd.Flags().String("label", "", "device label")
 	workspaceDeviceRotateCmd.Flags().String("kind", workspaceDeviceKindCLI, "device kind (cli, agent, service)")
-	workspaceDeviceRotateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, fips-compatible)")
+	workspaceDeviceRotateCmd.Flags().String("crypto-profile", "default", "device and WebTTY cryptographic profile (default, hybrid, classical, fips-compatible)")
 	workspaceDeviceRotateCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	workspaceDeviceCmd.AddCommand(workspaceDeviceEnrollCmd)
 	workspaceDeviceCmd.AddCommand(workspaceDeviceStatusCmd)
 	workspaceDeviceCmd.AddCommand(workspaceDeviceRotateCmd)
 	workspaceCmd.AddCommand(workspaceDeviceCmd)
+}
+
+func workspaceDeviceEnrollmentSuite(cmd *cobra.Command) (webtty.KeyEnvelopeSuite, error) {
+	profile, _ := cmd.Flags().GetString("crypto-profile")
+	if profile == "" || strings.EqualFold(strings.TrimSpace(profile), "default") {
+		return webtty.DefaultEndpointSuite().KeyEnvelope, nil
+	}
+	return webTTYIdentitySuiteFromProfile(cmd)
+}
+
+func (device workspaceDeviceFile) hybrid() bool {
+	return device.Version == workspaceHybridDeviceVersion || device.Version == workspaceHybridServiceVersion
 }
 
 func runWorkspaceDeviceEnroll(cmd *cobra.Command) error {
@@ -183,7 +202,7 @@ func runWorkspaceDeviceEnroll(cmd *cobra.Command) error {
 	if label == "" {
 		label = defaultWorkspaceDeviceLabel(kind)
 	}
-	webTTYSuite, err := webTTYIdentitySuiteFromProfile(cmd)
+	webTTYSuite, err := workspaceDeviceEnrollmentSuite(cmd)
 	if err != nil {
 		return err
 	}
@@ -218,8 +237,8 @@ func runWorkspaceDeviceEnroll(cmd *cobra.Command) error {
 		return err
 	}
 	if found {
-		if existing.device.WebTTYKeyAlgorithm != webTTYAlgorithm {
-			return fmt.Errorf("existing %s workspace device uses WebTTY crypto profile %q; run rstream workspace device rotate --crypto-profile=fips-compatible", kind, existing.device.WebTTYKeyAlgorithm)
+		if cmd.Flags().Changed("crypto-profile") && existing.device.WebTTYKeyAlgorithm != webTTYAlgorithm {
+			return fmt.Errorf("existing %s workspace device uses WebTTY crypto profile %q; choose the matching profile or run rstream workspace device rotate with the desired --crypto-profile", kind, existing.device.WebTTYKeyAlgorithm)
 		}
 		return printWorkspaceDeviceAlreadyEnrolled(cmd, workspace, existing, code)
 	}
@@ -257,7 +276,7 @@ func runWorkspaceDeviceRotate(cmd *cobra.Command) error {
 	if label == "" {
 		label = defaultWorkspaceDeviceLabel(kind)
 	}
-	webTTYSuite, err := webTTYIdentitySuiteFromProfile(cmd)
+	webTTYSuite, err := workspaceDeviceEnrollmentSuite(cmd)
 	if err != nil {
 		return err
 	}
@@ -289,6 +308,12 @@ func runWorkspaceDeviceRotate(cmd *cobra.Command) error {
 	}
 	if !found {
 		return fmt.Errorf("no active or pending local %s workspace device found for %s; run rstream workspace device enroll", kind, workspaceDescription(workspace))
+	}
+	if !cmd.Flags().Changed("crypto-profile") && existing.device.WebTTYKeyAlgorithm != "" {
+		webTTYSuite, err = webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(existing.device.WebTTYKeyAlgorithm)
+		if err != nil {
+			return err
+		}
 	}
 	created, err := createWorkspaceDevice(cmd.Context(), workspaceDeviceClientForWorkspace(client, workspace), workspace, kind, label, webTTYSuite, existing.device.DeviceKeyID)
 	if err != nil {
@@ -419,7 +444,11 @@ func createWorkspaceDevice(ctx context.Context, client workspaceDeviceClient, wo
 		return workspaceDeviceCreation{}, err
 	}
 	if owner.Kind == "workspace" {
-		material.file.Version = workspaceServiceDeviceFileVersion
+		if material.file.hybrid() {
+			material.file.Version = workspaceHybridServiceVersion
+		} else {
+			material.file.Version = workspaceServiceDeviceFileVersion
+		}
 		material.file.CredentialID = credentialID
 		material.proofSignature, err = signWorkspacePayload(material.signingPrivate, workspaceDeviceProofPayload(workspace.WorkspaceID, kind, label, material.file.PublicEncryptionKey, material.file.PublicSigningKey, material.file.WebTTYPublicKey, material.file.WebTTYKeyID, material.file.WebTTYKeyAlgorithm, material.file.Fingerprint, material.file.CredentialID))
 		if err != nil {
@@ -869,6 +898,9 @@ func generateWorkspaceDeviceMaterial(workspaceID string, kind string, label stri
 	if err != nil {
 		return nil, err
 	}
+	if len(requestedWebTTYSuite) == 1 && requestedWebTTYSuite[0] == webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM {
+		return generateHybridWorkspaceDevice(workspaceID, kind, label)
+	}
 	encryptionPrivate, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate workspace device encryption key: %w", err)
@@ -910,7 +942,7 @@ func generateWorkspaceDeviceMaterial(workspaceID string, kind string, label stri
 		return nil, err
 	}
 	payload := workspaceDeviceProofPayload(workspaceID, kind, label, publicEncryptionKey, publicSigningKey, webttyPublicKey, webttyKeyID, webTTYAlgorithm, fingerprint)
-	signature, err := signWorkspacePayload(signingPrivate, payload)
+	signature, err := signWorkspacePayload(classicalWorkspaceSigner(signingPrivate), payload)
 	if err != nil {
 		return nil, err
 	}
@@ -929,7 +961,7 @@ func generateWorkspaceDeviceMaterial(workspaceID string, kind string, label stri
 			WebTTYKeyAlgorithm:   webTTYAlgorithm,
 			Fingerprint:          fingerprint,
 		},
-		signingPrivate: signingPrivate,
+		signingPrivate: classicalWorkspaceSigner(signingPrivate),
 		webttyIdentity: webttyIdentity,
 		proofSignature: signature,
 	}, nil
@@ -992,7 +1024,10 @@ func parseWorkspaceDeviceEncryptionKey(device workspaceDeviceFile) (*ecdh.Privat
 	}
 }
 
-func parseWorkspaceDeviceSigningKey(device workspaceDeviceFile) (*ecdsa.PrivateKey, error) {
+func parseWorkspaceDeviceSigningKey(device workspaceDeviceFile) (workspaceSigner, error) {
+	if device.hybrid() {
+		return hybridWorkspaceSigner(device.PrivateSigningKey, device.PublicSigningKey)
+	}
 	der, err := base64.RawURLEncoding.DecodeString(device.PrivateSigningKey)
 	if err != nil {
 		return nil, fmt.Errorf("decode workspace device signing key: %w", err)
@@ -1005,7 +1040,11 @@ func parseWorkspaceDeviceSigningKey(device workspaceDeviceFile) (*ecdsa.PrivateK
 	if !ok || privateKey.Curve != elliptic.P256() {
 		return nil, fmt.Errorf("workspace device signing key is not P-256 ECDSA")
 	}
-	return privateKey, nil
+	public, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	if err != nil || workspaceBase64URL(public) != device.PublicSigningKey {
+		return nil, errors.New("workspace signing key does not match the device")
+	}
+	return classicalWorkspaceSigner(privateKey), nil
 }
 
 func decryptWorkspaceKeyEnvelope(device workspaceDeviceFile, envelope controlplane.WorkspaceKeyEnvelope) (*workspacePrivateBundle, error) {
@@ -1018,11 +1057,14 @@ func decryptWorkspaceKeyEnvelope(device workspaceDeviceFile, envelope controlpla
 	if envelope.RecipientKind != "device" || envelope.RecipientID != device.DeviceKeyID {
 		return nil, fmt.Errorf("workspace key envelope does not target this device")
 	}
-	if envelope.Crypto.Suite != workspaceDeviceCryptoSuite {
-		return nil, fmt.Errorf("unsupported workspace key envelope suite %q", envelope.Crypto.Suite)
-	}
 	if envelope.RevokedAt != nil {
 		return nil, fmt.Errorf("workspace key envelope is revoked")
+	}
+	if device.hybrid() {
+		return openHybridWorkspaceEnvelope(device, envelope)
+	}
+	if envelope.Crypto.Suite != workspaceDeviceCryptoSuite {
+		return nil, fmt.Errorf("unsupported workspace key envelope suite %q", envelope.Crypto.Suite)
 	}
 	privateKey, err := parseWorkspaceDeviceEncryptionKey(device)
 	if err != nil {
@@ -1069,13 +1111,14 @@ func decryptWorkspaceKeyEnvelope(device workspaceDeviceFile, envelope controlpla
 	if err != nil {
 		return nil, fmt.Errorf("decrypt workspace key envelope: %w", err)
 	}
+	defer clear(plaintext)
 	var bundle workspacePrivateBundle
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&bundle); err != nil {
 		return nil, fmt.Errorf("decode workspace private bundle: %w", err)
 	}
-	if bundle.Version != 1 || bundle.CryptoSuite != workspaceDeviceCryptoSuite {
+	if bundle.Version != 1 || bundle.CryptoSuite != workspaceDeviceCryptoSuite || bundle.SigningKey != "" || bundle.EncryptionSeed != "" {
 		return nil, fmt.Errorf("unsupported workspace private bundle")
 	}
 	if strings.TrimSpace(bundle.PublicSigningKey) == "" || strings.TrimSpace(bundle.Fingerprint) == "" {
@@ -1168,13 +1211,32 @@ func workspaceP256SigningKeyFromJWK(jwk workspaceECKeyJWK) (*ecdsa.PrivateKey, e
 	return privateKey, nil
 }
 
-func signWorkspacePayload(privateKey *ecdsa.PrivateKey, payload any) (string, error) {
+type workspaceSigner func([]byte) ([]byte, error)
+
+func classicalWorkspaceSigner(key *ecdsa.PrivateKey) workspaceSigner {
+	return func(message []byte) ([]byte, error) {
+		digest := sha256.Sum256(message)
+		return ecdsa.SignASN1(rand.Reader, key, digest[:])
+	}
+}
+
+func workspaceBundleSigner(bundle *workspacePrivateBundle) (workspaceSigner, error) {
+	if bundle.Version == 2 && bundle.CryptoSuite == workspaceHybridSuite {
+		return hybridWorkspaceSigner(bundle.SigningKey, bundle.PublicSigningKey)
+	}
+	key, err := workspaceP256SigningKeyFromJWK(bundle.SigningPrivateKeyJWK)
+	if err != nil {
+		return nil, err
+	}
+	return classicalWorkspaceSigner(key), nil
+}
+
+func signWorkspacePayload(signer workspaceSigner, payload any) (string, error) {
 	canonical, err := workspaceCanonicalJSON(payload)
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256([]byte(canonical))
-	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, digest[:])
+	signature, err := signer([]byte(canonical))
 	if err != nil {
 		return "", fmt.Errorf("sign workspace payload: %w", err)
 	}
@@ -1470,10 +1532,13 @@ func loadWorkspaceDeviceFile(path string) (workspaceDeviceFile, error) {
 	if err := decoder.Decode(&device); err != nil {
 		return workspaceDeviceFile{}, fmt.Errorf("decode workspace device file %s: %w", path, err)
 	}
-	if device.Version != workspaceDeviceFileVersion && device.Version != workspaceServiceDeviceFileVersion {
+	if !device.hybrid() && device.Version != workspaceDeviceFileVersion && device.Version != workspaceServiceDeviceFileVersion {
 		return workspaceDeviceFile{}, fmt.Errorf("unsupported workspace device file version %d", device.Version)
 	}
-	if (device.Version == workspaceServiceDeviceFileVersion) != (device.CredentialID != "") || (device.CredentialID != "" && (device.Kind != workspaceDeviceKindService || device.DeviceEnvelope != nil)) {
+	if device.hybrid() && device.CryptoSuite != workspaceHybridSuite || !device.hybrid() && device.CryptoSuite != "" {
+		return workspaceDeviceFile{}, errors.New("workspace profile does not match the device file version")
+	}
+	if (device.Version == workspaceServiceDeviceFileVersion || device.Version == workspaceHybridServiceVersion) != (device.CredentialID != "") || (device.CredentialID != "" && (device.Kind != workspaceDeviceKindService || device.DeviceEnvelope != nil)) {
 		return workspaceDeviceFile{}, fmt.Errorf("service workspace device has invalid ownership or a private-key envelope")
 	}
 	if _, err := normalizeWorkspaceDeviceKind(device.Kind); err != nil {
@@ -1531,6 +1596,9 @@ func workspaceDeviceWebTTYEndpointIdentity(device workspaceDeviceFile) (*webtty.
 	encryption, err := loadWorkspaceDeviceWebTTYIdentity(device)
 	if err != nil {
 		return nil, err
+	}
+	if device.hybrid() {
+		return hybridEndpoint(device, *encryption)
 	}
 	signingPrivateKeyDER, err := base64.RawURLEncoding.DecodeString(device.PrivateSigningKey)
 	if err != nil {

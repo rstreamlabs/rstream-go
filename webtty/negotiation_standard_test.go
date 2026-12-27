@@ -90,8 +90,8 @@ func TestWebTTYSessionPolicyChange(t *testing.T) {
 }
 
 func TestWebTTYNegotiationIntegrity(t *testing.T) {
-	now := time.Now()
 	rings := &ClientKeyrings{Identity: negotiationRing(t), Server: negotiationRing(t)}
+	now := time.Now()
 	client := &clientRuntime{cfg: &ClientConfig{Keyrings: rings}}
 	hello, err := client.clientHello(WebTTYTransportWebSocket)
 	if err != nil {

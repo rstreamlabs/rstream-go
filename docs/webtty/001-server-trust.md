@@ -139,6 +139,20 @@ Approve the displayed verification code from a trusted browser, then check the d
 rstream workspace device status
 ```
 
+Choose the profile that matches the active Workspace Protection keyset.
+Standard builds enroll new devices with `--crypto-profile hybrid` by default.
+These devices use separate X-Wing keys for workspace envelopes and WebTTY
+sessions. Their signatures combine ML-DSA-65 and ECDSA P-384. For a workspace
+with an existing P-256 keyset and X25519 WebTTY endpoints, use
+`rstream workspace device enroll --crypto-profile classical`.
+
+Enrollment reuses a matching device. To replace it, run
+`rstream workspace device rotate`. The replacement keeps the current
+profile unless you specify another one. Verify the new code on an approved
+browser and run `rstream workspace device status` to complete rotation.
+Keep the keys needed to replay earlier recordings. Replacing a device does
+not re-encrypt recordings or change the workspace keyset.
+
 FIPS builds create the workspace-device WebTTY subidentity with P-256 by
 default. To replace a legacy device from a standard CLI, use
 `rstream workspace device rotate --crypto-profile=fips-compatible`, approve the
@@ -150,7 +164,10 @@ scripts or machines that intentionally do not have an active project context.
 
 The default device kind is `cli`. Use `--kind agent` for an automation runtime
 that acts on behalf of a workspace user, and `--kind service` for a
-non-interactive daemon or service-account recipient. Browsers are trusted from
+non-interactive daemon or service-account recipient. A device owned by a
+workspace token can receive a WebTTY session grant. It never receives the
+workspace private key bundle. Use a user-owned trusted device to approve
+server trust. Browsers are trusted from
 the workspace protection page, not with this command.
 
 After approval, the CLI resolves protection from the selected server and

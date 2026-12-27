@@ -502,10 +502,14 @@ func TestRunWorkspaceDeviceEnrollReusesActiveLocalDevice(t *testing.T) {
 }
 
 func TestRunWorkspaceDeviceRotateKeepsActiveDeviceUntilReplacementIsApproved(t *testing.T) {
+	testWorkspaceDeviceRotationRequest(t, webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM)
+}
+
+func testWorkspaceDeviceRotationRequest(t *testing.T, suite webtty.KeyEnvelopeSuite) {
 	clearRstreamTestEnv(t)
 	home := t.TempDir()
 	setWorkspaceDeviceTestHome(t, home)
-	material, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "Local CLI")
+	material, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "Local CLI", suite)
 	if err != nil {
 		t.Fatalf("generateWorkspaceDeviceMaterial() error = %v", err)
 	}
@@ -592,6 +596,9 @@ func TestRunWorkspaceDeviceRotateKeepsActiveDeviceUntilReplacementIsApproved(t *
 	if err != nil {
 		t.Fatalf("load new device: %v", err)
 	}
+	if newDevice.CryptoSuite != device.CryptoSuite || newDevice.WebTTYKeyAlgorithm != device.WebTTYKeyAlgorithm {
+		t.Fatal("implicit profile change during rotation")
+	}
 	if newDevice.Status != workspaceDeviceStatusPending {
 		t.Fatalf("new device status = %q, want pending", newDevice.Status)
 	}
@@ -601,10 +608,14 @@ func TestRunWorkspaceDeviceRotateKeepsActiveDeviceUntilReplacementIsApproved(t *
 }
 
 func TestRunWorkspaceDeviceStatusCompletesApprovedRotation(t *testing.T) {
+	testWorkspaceDeviceRotationApproval(t, webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM)
+}
+
+func testWorkspaceDeviceRotationApproval(t *testing.T, suite webtty.KeyEnvelopeSuite) {
 	clearRstreamTestEnv(t)
 	home := t.TempDir()
 	setWorkspaceDeviceTestHome(t, home)
-	oldMaterial, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "Old CLI")
+	oldMaterial, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "Old CLI", suite)
 	if err != nil {
 		t.Fatalf("generate old device: %v", err)
 	}
@@ -617,7 +628,7 @@ func TestRunWorkspaceDeviceStatusCompletesApprovedRotation(t *testing.T) {
 	if err := writeWorkspaceDeviceFileAt(oldPath, oldDevice); err != nil {
 		t.Fatalf("write old device: %v", err)
 	}
-	newMaterial, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "New CLI")
+	newMaterial, err := generateWorkspaceDeviceMaterial("workspace-1", workspaceDeviceKindCLI, "New CLI", suite)
 	if err != nil {
 		t.Fatalf("generate replacement device: %v", err)
 	}
@@ -688,9 +699,8 @@ func TestRunWorkspaceDeviceStatusCompletesApprovedRotation(t *testing.T) {
 				http.Error(w, "unexpected actor", http.StatusBadRequest)
 				return
 			}
-			publicKey := parseWorkspaceDevicePublicKey(t, newDevice.PublicSigningKey)
 			payload := workspaceDeviceRevokePayload("workspace-1", newDevice.DeviceKeyID, oldDevice.DeviceKeyID, workspaceDeviceStatusRevoked, seen.Reason)
-			if !verifyWorkspaceDeviceSignature(t, publicKey, payload, seen.Signature) {
+			if verifyWorkspaceSignature(newDevice.PublicSigningKey, payload, seen.Signature, "revocation") != nil {
 				http.Error(w, "invalid revoke proof", http.StatusBadRequest)
 				return
 			}
@@ -1493,11 +1503,19 @@ func writeWorkspaceDeviceTestConfig(t *testing.T, apiURL string, projectEndpoint
 	t.Setenv("RSTREAM_CONFIG", configPath)
 }
 
-func parseWorkspaceDevicePublicKey(t *testing.T, encoded string) *ecdsa.PublicKey {
+type workspaceTestVerifier struct {
+	classical *ecdsa.PublicKey
+	composite string
+}
+
+func parseWorkspaceDevicePublicKey(t *testing.T, encoded string) workspaceTestVerifier {
 	t.Helper()
 	der, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		t.Fatalf("decode public key: %v", err)
+	}
+	if len(der) == 2049 {
+		return workspaceTestVerifier{composite: encoded}
 	}
 	key, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
@@ -1507,7 +1525,7 @@ func parseWorkspaceDevicePublicKey(t *testing.T, encoded string) *ecdsa.PublicKe
 	if !ok || publicKey.Curve != elliptic.P256() {
 		t.Fatalf("unexpected public key: %T", key)
 	}
-	return publicKey
+	return workspaceTestVerifier{classical: publicKey}
 }
 
 func parseWorkspaceDeviceEncryptionPublicKey(t *testing.T, encoded string) []byte {
@@ -1531,7 +1549,7 @@ func parseWorkspaceDeviceEncryptionPublicKey(t *testing.T, encoded string) []byt
 	return raw
 }
 
-func verifyWorkspaceDeviceSignature(t *testing.T, key *ecdsa.PublicKey, payload any, signature string) bool {
+func verifyWorkspaceDeviceSignature(t *testing.T, key workspaceTestVerifier, payload any, signature string) bool {
 	t.Helper()
 	canonical, err := workspaceCanonicalJSON(payload)
 	if err != nil {
@@ -1542,5 +1560,8 @@ func verifyWorkspaceDeviceSignature(t *testing.T, key *ecdsa.PublicKey, payload 
 	if err != nil {
 		t.Fatalf("decode signature: %v", err)
 	}
-	return ecdsa.VerifyASN1(key, digest[:], rawSignature)
+	if key.composite != "" {
+		return verifyHybridWorkspaceSignature(key.composite, []byte(canonical), signature)
+	}
+	return ecdsa.VerifyASN1(key.classical, digest[:], rawSignature)
 }

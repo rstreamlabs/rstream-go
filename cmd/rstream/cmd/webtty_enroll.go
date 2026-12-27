@@ -173,6 +173,24 @@ func runWebTTYServerEnroll(cmd *cobra.Command, serverID string) error {
 	return nil
 }
 
+func workspaceServerIdentity(path string, trust *workspaceServerTrustMaterial) (*webtty.WebTTYEndpointIdentity, error) {
+	if trust == nil {
+		return webtty.LoadOrCreateWebTTYEndpointIdentityFile(path)
+	}
+	if trust.bundle == nil || trust.device.hybrid() != (trust.bundle.CryptoSuite == workspaceHybridSuite) {
+		return nil, errors.New("workspace device and keyset profiles do not match")
+	}
+	suite, err := webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(trust.device.WebTTYKeyAlgorithm)
+	if err != nil {
+		return nil, err
+	}
+	signature := webtty.SignatureSuiteECDSAP256SHA256
+	if trust.device.hybrid() {
+		signature = webtty.SignatureSuiteMLDSA65ECDSAP384SHA512
+	}
+	return webtty.LoadOrCreateEndpointFile(path, suite, signature)
+}
+
 func enrollWebTTYServer(ctx context.Context, runtime *resolvedRuntime, client *controlplane.Client, options webTTYServerEnrollOptions) (webTTYServerEnrollmentFile, string, error) {
 	projectID := strings.TrimSpace(options.ProjectID)
 	serverID := strings.TrimSpace(options.ServerID)
@@ -197,18 +215,6 @@ func enrollWebTTYServer(ctx context.Context, runtime *resolvedRuntime, client *c
 			return webTTYServerEnrollmentFile{}, "", err
 		}
 	}
-	identity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFile(identityPath)
-	if err != nil {
-		return webTTYServerEnrollmentFile{}, "", fmt.Errorf("failed to load WebTTY server identity: %w", err)
-	}
-	publicKey := webtty.EncodeE2EKeyMaterial(identity.Encryption.PublicKey)
-	signingKeyID := webtty.EncodeE2EKeyMaterial(identity.Signing.KeyID)
-	signingPublicKey := webtty.EncodeE2EKeyMaterial(identity.Signing.PublicKey)
-	fingerprint := webTTYServerPublicKeyFingerprint(identity.Encryption.PublicKey)
-	keyAlgorithm, err := webtty.WebTTYKeyAlgorithmForSuite(identity.Encryption.KeyEnvelopeSuite)
-	if err != nil {
-		return webTTYServerEnrollmentFile{}, "", err
-	}
 	registeredServer, err := client.GetWebTTYServer(ctx, projectID, serverID)
 	if err != nil {
 		return webTTYServerEnrollmentFile{}, "", err
@@ -225,6 +231,18 @@ func enrollWebTTYServer(ctx context.Context, runtime *resolvedRuntime, client *c
 			}
 			workspaceTrust = &material
 		}
+	}
+	identity, err := workspaceServerIdentity(identityPath, workspaceTrust)
+	if err != nil {
+		return webTTYServerEnrollmentFile{}, "", fmt.Errorf("failed to load WebTTY server identity: %w", err)
+	}
+	publicKey := webtty.EncodeE2EKeyMaterial(identity.Encryption.PublicKey)
+	signingKeyID := webtty.EncodeE2EKeyMaterial(identity.Signing.KeyID)
+	signingPublicKey := webtty.EncodeE2EKeyMaterial(identity.Signing.PublicKey)
+	fingerprint := webTTYServerPublicKeyFingerprint(identity.Encryption.PublicKey)
+	keyAlgorithm, err := webtty.WebTTYKeyAlgorithmForSuite(identity.Encryption.KeyEnvelopeSuite)
+	if err != nil {
+		return webTTYServerEnrollmentFile{}, "", err
 	}
 	server, err := client.EnrollWebTTYServer(ctx, projectID, serverID, controlplane.EnrollWebTTYServerRequest{
 		ServerPublicKey:        publicKey,
@@ -294,7 +312,7 @@ func maybeApproveWorkspaceManagedWebTTYServerTrust(ctx context.Context, runtime 
 	if trust.bundle == nil {
 		return fmt.Errorf("workspace private bundle is required")
 	}
-	keysetSigningKey, err := workspaceP256SigningKeyFromJWK(trust.bundle.SigningPrivateKeyJWK)
+	keysetSigningKey, err := workspaceBundleSigner(trust.bundle)
 	if err != nil {
 		return err
 	}
@@ -376,6 +394,9 @@ func validateWorkspacePrivateBundle(bundle *workspacePrivateBundle, keysetID str
 	}
 	if fingerprint != bundle.Fingerprint {
 		return fmt.Errorf("workspace private bundle fingerprint does not match public keys")
+	}
+	if bundle.Version == 2 && bundle.CryptoSuite == workspaceHybridSuite {
+		return validateHybridWorkspaceBundle(bundle)
 	}
 	signingKey, err := workspaceP256SigningKeyFromJWK(bundle.SigningPrivateKeyJWK)
 	if err != nil {

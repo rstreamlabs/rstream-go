@@ -346,8 +346,10 @@ func testResignWebTTYWorkspaceClientCredential(t *testing.T, credential []byte, 
 	if err != nil {
 		t.Fatalf("decodeWebTTYWorkspaceClientCredential() error = %v", err)
 	}
+	originalKey := workspaceTrustString(envelope.Payload, "device_public_signing_key")
 	mutate(envelope.Payload)
 	deviceMaterial := workspaceDeviceFile{
+		PublicSigningKey:  originalKey,
 		PrivateSigningKey: testWorkspaceDevicePrivateSigningKeyFromCredential(t, credential),
 	}
 	signingKey, err := parseWorkspaceDeviceSigningKey(deviceMaterial)
