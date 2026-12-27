@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/rstreamlabs/rstream-go/internal/cliupdate"
 )
 
 type discoveryFixture struct {
@@ -28,6 +29,7 @@ type discoveryFixture struct {
 	discoveries  atomic.Int32
 	certificates atomic.Int32
 	connections  atomic.Int32
+	watchUpdate  atomic.Pointer[string]
 }
 
 func newDiscoveryFixture(t *testing.T, discovery http.HandlerFunc, callback bool, http2 bool) *discoveryFixture {
@@ -39,6 +41,10 @@ func newDiscoveryFixture(t *testing.T, discovery http.HandlerFunc, callback bool
 			t.Error("dedicated API did not receive certificate-only authentication")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
+		}
+		if r.URL.Path == "/api/sse" || r.URL.Path == "/api/websocket" {
+			value := r.Header.Get("Rstream-CLI-Update")
+			f.watchUpdate.Store(&value)
 		}
 		switch r.URL.Path {
 		case "/api/clients", "/api/tunnels":
@@ -66,7 +72,7 @@ func newDiscoveryFixture(t *testing.T, discovery http.HandlerFunc, callback bool
 	t.Cleanup(f.dedicated.Close)
 	f.ordinary = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.discoveries.Add(1)
-		if r.URL.Path != engineDiscoveryPath || len(r.TLS.PeerCertificates) != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Control-Plane") != "" {
+		if r.URL.Path != engineDiscoveryPath || len(r.TLS.PeerCertificates) != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Control-Plane") != "" || r.Header.Get("Rstream-CLI-Update") != "" {
 			t.Error("discovery leaked identity or used an unexpected path")
 		}
 		if discovery != nil {
@@ -146,6 +152,38 @@ func TestMTLSAPIInventoryAndWatchShareDiscovery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMTLSWatchCLIUpdateIsRequestScoped(t *testing.T) {
+	for _, transport := range []string{"sse", "websocket"} {
+		t.Run(transport, func(t *testing.T) {
+			f := newDiscoveryFixture(t, nil, false, false)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			for _, test := range []struct {
+				ctx  context.Context
+				want string
+			}{
+				{cliupdate.WithBuild(ctx, "rstream", "stable", "1.0.0", "linux", "arm64"), "rstream stable 1.0.0 linux arm64"},
+				{ctx, ""},
+				{cliupdate.WithBuild(ctx, "rstream", "dev", "development", "linux", "arm64"), ""},
+				{cliupdate.WithBuild(ctx, "rstream", "stable", "1.0.0", "linux", ""), ""},
+				{cliupdate.WithBuild(ctx, "rstream", "stable", "1.0.0\r\n", "linux", "arm64"), ""},
+			} {
+				err := f.client.Watch(test.ctx, transport, nil, func(Event) error { return io.EOF })
+				if !errors.Is(err, io.EOF) {
+					t.Fatal(err)
+				}
+				got := f.watchUpdate.Swap(nil)
+				if got == nil {
+					t.Fatal("no watch request")
+				}
+				if *got != test.want {
+					t.Fatalf("watch header = %q, want %q", *got, test.want)
+				}
+			}
+		})
 	}
 }
 

@@ -127,6 +127,24 @@ func TestStableReleaseBuildCreatesCandidateWithoutPublishing(t *testing.T) {
 	}
 }
 
+func TestReleaseBuildUsesCheckedInProtobuf(t *testing.T) {
+	workflow := readReleaseWorkflow(t, ".github/workflows/cross-compile.yml")
+	for _, job := range []string{"build-macos", "build"} {
+		for _, step := range workflow.Jobs[job].Steps {
+			if strings.Contains(step.Run, "brew install protobuf") || strings.Contains(step.Run, "protobuf-compiler") {
+				t.Errorf("%s installs a compiler for code already generated in source control", job)
+			}
+		}
+	}
+	tests := readReleaseWorkflow(t, ".github/workflows/tests.yml")
+	for _, step := range tests.Jobs["fast"].Steps {
+		if strings.Contains(step.Run, "go generate ./...") && strings.Contains(step.Run, "git diff --exit-code -- '*.pb.go'") {
+			return
+		}
+	}
+	t.Fatal("verify generated protobuf files before building release candidates")
+}
+
 func TestReleasePackageSourcesValidateBeforeCheckout(t *testing.T) {
 	for _, tc := range []struct {
 		workflow   string
