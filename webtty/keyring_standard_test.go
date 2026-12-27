@@ -90,3 +90,116 @@ func TestCompositeJavaScriptKeyring(t *testing.T) {
 		t.Fatalf("invalid JavaScript revocation: %v", err)
 	}
 }
+
+func TestSelectiveKeyringChanges(t *testing.T) {
+	now := time.Unix(1910000000, 0)
+	r, err := GenerateKeyring(KeyringOptions{Usage: IdentityEndpoint, NotBefore: now, NotAfter: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/endpoint.json"
+	if err := SaveKeyring(path, r, ""); err != nil {
+		t.Fatal(err)
+	}
+	trusted := r
+	publicPath := path + ".pub"
+	if err := os.WriteFile(publicPath, keyringPublic(t, r), 0600); err != nil {
+		t.Fatal(err)
+	}
+	advance := func(next *Keyring, err error) *Keyring {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated, err := UpdatePublicKeyring(publicPath, trusted.Fingerprint(), keyringPublic(t, next), now)
+		if err != nil || updated.ID() != r.ID() {
+			t.Fatalf("update failed: %v", err)
+		}
+		if err := SaveKeyring(path, next, trusted.Fingerprint()); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := LoadKeyring(path)
+		if err != nil || restored.Fingerprint() != updated.Fingerprint() {
+			t.Fatalf("reload: %v", err)
+		}
+		if _, err := restored.AcceptUpdate(keyringPublic(t, trusted), now); err == nil {
+			t.Fatal("rollback accepted")
+		}
+		if _, err := UpdatePublicKeyring(publicPath, updated.Fingerprint(), keyringPublic(t, trusted), now); err == nil {
+			t.Fatal("public file rollback accepted")
+		}
+		trusted = updated
+		return restored
+	}
+	dual := advance(r.AddSessionSigner(now))
+	if _, err := dual.AddSessionSigner(now); err == nil {
+		t.Fatal("duplicate signer accepted")
+	}
+	legacy := advance(dual.AddRecipient(KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM, now))
+	endpoint, err := legacy.Select(CryptoSuiteXWingP256, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary := EncodeE2EKeyMaterial(endpoint.Signing.KeyID)
+	recipient := EncodeE2EKeyMaterial(endpoint.Encryption.KeyID)
+	replaced := advance(legacy.RotateKey(recipient, now))
+	if _, err := replaced.ArchiveRecipient(endpoint.Encryption.KeyEnvelopeSuite, endpoint.Encryption.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	active, err := replaced.Select(CryptoSuiteXWingP256, now)
+	if err != nil || !bytes.Equal(active.Signing.KeyID, endpoint.Signing.KeyID) || bytes.Equal(active.Encryption.KeyID, endpoint.Encryption.KeyID) {
+		t.Fatalf("incorrect rotation: %v", err)
+	}
+	purged := advance(replaced.RevokeKey(recipient, now))
+	if _, err := purged.ArchiveRecipient(endpoint.Encryption.KeyEnvelopeSuite, endpoint.Encryption.KeyID); err == nil {
+		t.Fatal("revoked recipient restored")
+	}
+	if _, err := purged.RevokeKey(recipient, now); err == nil {
+		t.Fatal("repeat revocation accepted")
+	}
+	if _, err := replaced.ArchiveRecipient(endpoint.Encryption.KeyEnvelopeSuite, endpoint.Encryption.KeyID); err != nil {
+		t.Fatal("original keyring mutated")
+	}
+	only := advance(purged.RevokeKey(secondary, now))
+	if _, err := only.Select(CryptoSuiteXWingP256, now); err == nil {
+		t.Fatal("revoked session key offered")
+	}
+	if _, err := only.RevokeKey(only.ID(), now); err == nil {
+		t.Fatal("removed primary signer")
+	}
+	last := advance(only.RotateKey(only.ID(), now))
+	if _, err := last.Select(CryptoSuiteXWingComposite, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := last.RotateKey(secondary, now); err == nil {
+		t.Fatal("removed signer reactivated")
+	}
+	if _, err := last.AddSessionSigner(now.Add(time.Hour)); err == nil {
+		t.Fatal("expired authority accepted")
+	}
+	tampered := bytes.Replace(keyringPublic(t, last), []byte(recipient), []byte(secondary), 1)
+	if _, err := ParsePublicKeyring(tampered); err == nil {
+		t.Fatal("tampered public history accepted")
+	}
+}
+
+func TestKeyringAuthorityChangeRequiresEnrollment(t *testing.T) {
+	now := time.Unix(1910000000, 0)
+	options := keyringOptions(IdentityEndpoint, now)
+	options.Signing = []SignatureSuite{SignatureSuiteECDSAP256SHA256}
+	old, err := GenerateKeyring(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.Signing = []SignatureSuite{SignatureSuiteMLDSA65ECDSAP384SHA512}
+	next, err := old.Rotate(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.AcceptUpdate(keyringPublic(t, next), now); err == nil {
+		t.Fatal("changed authority accepted without enrollment")
+	}
+	if _, err := ParsePublicKeyring(keyringPublic(t, next)); err != nil {
+		t.Fatal(err)
+	}
+}

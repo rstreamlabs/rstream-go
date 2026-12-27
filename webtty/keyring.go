@@ -51,6 +51,7 @@ type keyGeneration struct {
 	NotBefore      int64           `json:"not_before"`
 	NotAfter       int64           `json:"not_after"`
 	Revoked        bool            `json:"revoked"`
+	RevokedKey     keyBytes        `json:"revoked_id,omitempty"`
 	Encryption     []generationKey `json:"encryption"`
 	Signing        []generationKey `json:"signing"`
 	SecondaryProof keyBytes        `json:"secondary_proof,omitempty"`
@@ -220,6 +221,17 @@ func (r *Keyring) appendGeneration(g keyGeneration) (*Keyring, error) {
 		g.Authorization = auth
 		last.Signing = publicKeys(last.Signing)
 	}
+	if len(g.RevokedKey) > 0 {
+		for i, entry := range next.History {
+			for j, k := range entry.Encryption {
+				if bytes.Equal(k.ID, g.RevokedKey) {
+					keys := slices.Clone(entry.Encryption)
+					keys[j].Private = nil
+					next.History[i].Encryption = keys
+				}
+			}
+		}
+	}
 	next.History = append(next.History, g)
 	return validateKeyring(next, true)
 }
@@ -252,6 +264,9 @@ func (doc keyringDocument) digest(g keyGeneration, previous []byte) []byte {
 			out = appendLengthPrefixed(out, k.ID)
 			out = appendLengthPrefixed(out, k.Public)
 		}
+	}
+	if len(g.RevokedKey) > 0 {
+		out = appendLengthPrefixed(out, g.RevokedKey)
 	}
 	hash := sha256.Sum256(out)
 	return hash[:]
@@ -320,6 +335,12 @@ func (r *Keyring) AcceptUpdate(public []byte, at time.Time) (*Keyring, error) {
 	if !next.extends(r) || last.NotBefore > at.Unix() || (!last.Revoked && !next.Active(at)) {
 		return nil, errors.New("untrusted or inactive WebTTY keyring transition")
 	}
+	for i := len(r.doc.History); i < len(next.doc.History); i++ {
+		g := next.doc.History[i]
+		if !g.Revoked && g.Signing[0].Algorithm != next.doc.History[i-1].Signing[0].Algorithm {
+			return nil, errors.New("WebTTY signing authority change requires enrollment")
+		}
+	}
 	return next, nil
 }
 
@@ -386,6 +407,17 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 		return nil, errors.New("invalid WebTTY keyring metadata")
 	}
 	seen := make(map[string]bool)
+	revoked := make(map[string]bool)
+	for _, g := range doc.History {
+		if len(g.RevokedKey) == 0 {
+			continue
+		}
+		if g.Revoked || revoked[string(g.RevokedKey)] {
+			return nil, errKeyChange
+		}
+		revoked[string(g.RevokedKey)] = true
+	}
+	var previous keyGeneration
 	var digest []byte
 	for i, g := range doc.History {
 		if g.Number != uint32(i+1) || g.NotBefore <= 0 || g.NotBefore > maxKeyTimestamp || g.NotAfter > maxKeyTimestamp {
@@ -408,9 +440,13 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 			}
 			continue
 		}
-		if err := validateGeneration(g, seen, private, private && i == len(doc.History)-1); err != nil {
+		if len(g.RevokedKey) > 0 && (!seen[string(g.RevokedKey)] || (len(g.RevokedKey) != E2EPayloadKeyIDSize && (len(previous.Signing) != 2 || !bytes.Equal(previous.Signing[1].ID, g.RevokedKey)))) {
+			return nil, errKeyChange
+		}
+		if err := validateGeneration(g, previous, seen, revoked, private, private && i == len(doc.History)-1); err != nil {
 			return nil, fmt.Errorf("WebTTY keyring generation %d: %w", i+1, err)
 		}
+		previous = g
 		if len(g.Signing) == 2 && verifyIdentityDigest(g.Signing[1].Public, generationHash("secondary-possession", digest), g.SecondaryProof) != nil {
 			return nil, errors.New("invalid secondary signing key proof")
 		}
@@ -421,13 +457,17 @@ func validateKeyring(doc keyringDocument, private bool) (*Keyring, error) {
 	return &Keyring{doc: doc, private: private}, nil
 }
 
-func validateGeneration(g keyGeneration, seen map[string]bool, private, activeSigner bool) error {
+func validateGeneration(g, previous keyGeneration, seen, revoked map[string]bool, private, activeSigner bool) error {
 	if g.NotAfter <= g.NotBefore || len(g.Encryption) == 0 || len(g.Encryption) > 3 || len(g.Signing) < 1 || len(g.Signing) > 2 || (len(g.Signing) == 2) != (len(g.SecondaryProof) > 0) {
 		return errors.New("invalid validity or key count")
 	}
-	for _, keys := range [][]generationKey{g.Encryption, g.Signing} {
+	for index, keys := range [][]generationKey{g.Encryption, g.Signing} {
+		prior := previous.Encryption
+		if index == 1 {
+			prior = previous.Signing
+		}
 		for i, k := range keys {
-			if seen[string(k.ID)] || slices.ContainsFunc(keys[:i], func(prev generationKey) bool { return prev.Algorithm == k.Algorithm }) {
+			if bytes.Equal(g.RevokedKey, k.ID) || (seen[string(k.ID)] && (!keyContinues(prior, k) || g.NotAfter > previous.NotAfter)) || slices.ContainsFunc(keys[:i], func(prev generationKey) bool { return prev.Algorithm == k.Algorithm }) {
 				return errors.New("duplicate key ID or algorithm")
 			}
 			seen[string(k.ID)] = true
@@ -436,13 +476,13 @@ func validateGeneration(g keyGeneration, seen map[string]bool, private, activeSi
 	for _, k := range g.Encryption {
 		suite := KeyEnvelopeSuite(k.Algorithm)
 		kem, size, _, err := e2eKEMParameters(suite)
-		if err != nil || len(k.Public) != size || !bytes.Equal(k.ID, E2EKeyID(k.Public)) || private != (len(k.Private) > 0) {
+		if err != nil || len(k.Public) != size || !bytes.Equal(k.ID, E2EKeyID(k.Public)) || (private && !revoked[string(k.ID)]) != (len(k.Private) > 0) {
 			return errors.New("invalid encryption key")
 		}
 		if _, err := kem.NewPublicKey(k.Public); err != nil {
 			return errors.New("invalid encryption public key")
 		}
-		if private && validateE2EIdentity(k.encryptionIdentity()) != nil {
+		if len(k.Private) > 0 && validateE2EIdentity(k.encryptionIdentity()) != nil {
 			return errors.New("invalid encryption key pair")
 		}
 	}
@@ -546,7 +586,7 @@ func (r *Keyring) ArchiveRecipient(suite KeyEnvelopeSuite, id []byte) (*E2EIdent
 	if r.private {
 		for _, g := range r.doc.History {
 			for _, k := range g.Encryption {
-				if k.Algorithm == uint32(suite) && bytes.Equal(k.ID, id) {
+				if len(k.Private) > 0 && k.Algorithm == uint32(suite) && bytes.Equal(k.ID, id) {
 					key := k.encryptionIdentity()
 					return &key, nil
 				}

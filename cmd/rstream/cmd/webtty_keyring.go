@@ -22,14 +22,29 @@ func newWebTTYKeyringCommand() *cobra.Command {
 	for _, op := range []struct{ name, short string }{
 		{"create", "Create a private keyring in a new file"},
 		{"import", "Import a version 1 endpoint identity into a new keyring"},
+		{"accept", "Verify and install a signed public history update"},
+		{"add-signer", "Add an independent ECDSA P-256 session signer"},
+		{"add-recipient", "Add an envelope algorithm"},
+		{"rotate-key", "Replace a single key and retain archive access"},
+		{"revoke-key", "Remove a secondary signer or erase a recipient from this keyring"},
 		{"rotate", "Authorize a new generation and retain archive keys"},
 		{"revoke", "Sign a terminal revocation of this keyring"},
 		{"public", "Export the public history for enrollment or updates"},
 		{"fingerprint", "Print the fingerprint of the current public history"},
 	} {
 		cmd := &cobra.Command{Use: op.name, Short: op.short, Args: cobra.NoArgs, SilenceUsage: true, RunE: runWebTTYKeyring}
-		cmd.Flags().String("file", "", "private keyring file")
+		if op.name == "accept" {
+			cmd.Flags().String("file", "", "trusted public keyring file")
+			cmd.Flags().String("source", "", "candidate public keyring file")
+			cmd.Flags().String("expect", "", "trusted fingerprint of the current generation")
+		} else {
+			cmd.Flags().String("file", "", "private keyring file")
+		}
 		switch op.name {
+		case "add-recipient":
+			cmd.Flags().String("encryption", "", "encryption key algorithm to add")
+		case "rotate-key", "revoke-key":
+			cmd.Flags().String("key-id", "", "public key ID to change")
 		case "create", "rotate":
 			cmd.Flags().StringSlice("signing", nil, "signing algorithms, primary first (mldsa65-ecdsa-p384-sha512, ecdsa-p256-sha256)")
 			cmd.Flags().StringSlice("encryption", nil, "encryption key algorithms for the new generation")
@@ -39,7 +54,8 @@ func newWebTTYKeyringCommand() *cobra.Command {
 		if op.name == "create" || op.name == "import" || op.name == "rotate" {
 			cmd.Flags().Duration("valid-for", 0, "validity of the new generation, for example 8760h")
 		}
-		if op.name == "rotate" || op.name == "revoke" {
+		switch op.name {
+		case "rotate", "revoke", "add-signer", "add-recipient", "rotate-key", "revoke-key":
 			cmd.Flags().String("expect", "", "trusted fingerprint of the current generation")
 		}
 		group.AddCommand(cmd)
@@ -51,6 +67,27 @@ func runWebTTYKeyring(cmd *cobra.Command, _ []string) error {
 	path, _ := cmd.Flags().GetString("file")
 	if strings.TrimSpace(path) == "" {
 		return errors.New("--file is required")
+	}
+	if cmd.Name() == "accept" {
+		source, _ := cmd.Flags().GetString("source")
+		expected, _ := cmd.Flags().GetString("expect")
+		if source == "" || expected == "" {
+			return errors.New("--source and --expect are required")
+		}
+		candidate, err := webtty.LoadPublicKeyring(source)
+		if err != nil {
+			return err
+		}
+		data, err := candidate.PublicJSON()
+		if err != nil {
+			return err
+		}
+		next, err := webtty.UpdatePublicKeyring(path, expected, data, time.Now())
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), next.Fingerprint())
+		return err
 	}
 	var current *webtty.Keyring
 	var err error
@@ -95,7 +132,29 @@ func runWebTTYKeyring(cmd *cobra.Command, _ []string) error {
 }
 
 func newWebTTYKeyringRevision(cmd *cobra.Command, current *webtty.Keyring, now time.Time) (*webtty.Keyring, error) {
-	if cmd.Name() == "revoke" {
+	switch cmd.Name() {
+	case "add-signer":
+		return current.AddSessionSigner(now)
+	case "add-recipient":
+		name, _ := cmd.Flags().GetString("encryption")
+		if name == "" {
+			return nil, errors.New("--encryption is required")
+		}
+		suite, err := webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(name)
+		if err != nil {
+			return nil, err
+		}
+		return current.AddRecipient(suite, now)
+	case "rotate-key", "revoke-key":
+		id, _ := cmd.Flags().GetString("key-id")
+		if id == "" {
+			return nil, errors.New("--key-id is required")
+		}
+		if cmd.Name() == "rotate-key" {
+			return current.RotateKey(id, now)
+		}
+		return current.RevokeKey(id, now)
+	case "revoke":
 		return current.Revoke(now)
 	}
 	validity, _ := cmd.Flags().GetDuration("valid-for")

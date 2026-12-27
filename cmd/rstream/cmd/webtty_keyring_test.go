@@ -66,3 +66,43 @@ func TestWebTTYKeyringLifecycleFIPSCompatible(t *testing.T) {
 		t.Fatal("import modified the existing identity")
 	}
 }
+
+func TestWebTTYKeyringInstallUpdateFIPSCompatible(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "keys")
+	pin := path + ".pub"
+	candidate := path + ".next"
+	run := func(fail bool, args ...string) string {
+		t.Helper()
+		cmd := newWebTTYKeyringCommand()
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		cmd.SetErr(&output)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); (err != nil) != fail {
+			t.Fatalf("%s: unexpected result: %v", args[0], err)
+		}
+		return strings.TrimSpace(output.String())
+	}
+	first := run(false, "create", "--file", path, "--valid-for", "1h")
+	export := func(name string) {
+		t.Helper()
+		data := run(false, "public", "--file", path)
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export(pin)
+	trusted, err := webtty.LoadPublicKeyring(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(true, "rotate-key", "--file", path, "--expect", first)
+	second := run(false, "rotate-key", "--file", path, "--expect", first, "--key-id", trusted.ID())
+	export(candidate)
+	if got := run(false, "accept", "--file", pin, "--source", candidate, "--expect", first); got != second {
+		t.Fatal("unexpected public fingerprint")
+	}
+	run(true, "accept", "--file", pin, "--source", candidate, "--expect", first)
+	run(true, "revoke-key", "--file", path, "--expect", second, "--key-id", trusted.ID())
+}

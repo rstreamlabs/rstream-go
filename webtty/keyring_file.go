@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/rstreamlabs/rstream-go/config"
 )
@@ -67,6 +68,43 @@ func SaveKeyring(path string, r *Keyring, expected string) error {
 	if len(data) > maxKeyringSize {
 		return errors.New("WebTTY keyring exceeds file size limit")
 	}
+	return writeKeyring(path, data, func() error {
+		if expected == "" {
+			return nil
+		}
+		current, err := LoadKeyring(path)
+		if err != nil {
+			return err
+		}
+		if current.Fingerprint() != expected || !r.extends(current) {
+			return errors.New("stale or unrelated WebTTY keyring update")
+		}
+		return nil
+	}, expected == "")
+}
+
+// UpdatePublicKeyring advances an enrolled public history under the same file
+// lock as private updates. Initial trust must already have been established.
+func UpdatePublicKeyring(path, expected string, data []byte, at time.Time) (*Keyring, error) {
+	var accepted *Keyring
+	err := writeKeyring(path, data, func() error {
+		current, err := LoadPublicKeyring(path)
+		if err != nil {
+			return err
+		}
+		if current.Fingerprint() != expected {
+			return errors.New("stale WebTTY public keyring update")
+		}
+		accepted, err = current.AcceptUpdate(data, at)
+		return err
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	return accepted, nil
+}
+
+func writeKeyring(path string, data []byte, check func() error, create bool) error {
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -79,14 +117,8 @@ func SaveKeyring(path string, r *Keyring, expected string) error {
 		return err
 	}
 	defer lock.Unlock()
-	if expected != "" {
-		current, err := LoadKeyring(path)
-		if err != nil {
-			return err
-		}
-		if current.Fingerprint() != expected || !r.extends(current) {
-			return errors.New("stale or unrelated WebTTY keyring update")
-		}
+	if err := check(); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".webtty-keyring-*")
 	if err != nil {
@@ -104,7 +136,7 @@ func SaveKeyring(path string, r *Keyring, expected string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if expected == "" {
+	if create {
 		return os.Link(tmp.Name(), path)
 	}
 	return os.Rename(tmp.Name(), path)

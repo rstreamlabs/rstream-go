@@ -327,7 +327,49 @@ Only the primary signer can authorize a rotation or revocation. Omitting
 `--signing` on rotation preserves the choice of algorithms and creates
 fresh signing keys.
 
-After expiry or loss of the current signer, use a fresh enrollment.
+### Change one key
+
+Use the current fingerprint for each change and record the next one.
+The following example adds an independent ECDSA session key to a WebTTY
+keyring with a composite primary. The remaining keys keep their original
+expiry date.
+
+```sh
+rstream webtty identity keyring add-signer --file server.json \
+  --expect "$trusted_fingerprint"
+```
+
+Read key IDs from the latest generation in the public history. Use the
+same `--file` and `--expect` flags with the following operations.
+
+| Operation | Effect |
+| --- | --- |
+| `add-recipient --encryption webtty-x25519-hpke-v1` | Add a separate X25519 recipient when legacy clients require it. |
+| `rotate-key --key-id <id>` | Replace one active key. Retain the old decryption key for authorized recordings. |
+| `revoke-key --key-id <id>` | Remove the session signer or purge a recipient, including its historical secrets in this file. |
+
+Before purging a recipient, check which recordings would lose their last
+decryption key. Rotate the last recipient before purging its old ID.
+Rotate the primary signer to replace it. If the primary is lost, expired
+or compromised, establish trust again through a fresh enrollment.
+
+### Install a public update
+
+Export the new public history and deliver it to each verifier. On the
+verifying host, start with the fingerprint stored at the last approval.
+The following command verifies the signatures and continuity before it
+replaces the public file.
+
+```sh
+rstream webtty identity keyring accept --file server.pub.json \
+  --source next.pub.json --expect "$trusted_fingerprint"
+```
+
+Reload the file on every verifier. Protect the file and its recorded
+fingerprint against rollback when restoring backups. Changing the primary
+signature algorithm requires a new approval through the trusted enrollment
+channel. Upgrade all readers before issuing selective revisions. Older
+readers reject histories that carry keys forward or mark a key revoked.
 
 ## Negotiated sessions
 
