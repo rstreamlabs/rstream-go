@@ -630,12 +630,16 @@ func refreshWorkspaceDeviceStatusContext(ctx context.Context, client workspaceDe
 	if device.CredentialID != "" && (device.DeviceEnvelope != nil || len(lookup.DeviceEnvelopes) != 0) {
 		return device, "", fmt.Errorf("service workspace devices cannot receive workspace private-key envelopes")
 	}
-	for _, envelope := range lookup.DeviceEnvelopes {
-		if envelope.RecipientID == device.DeviceKeyID && envelope.RecipientKind == "device" {
-			next := envelope
-			device.DeviceEnvelope = &next
-			device.UpdatedAt = time.Now().UTC().Truncate(time.Second)
-			break
+	// A successful lookup replaces the cached authorization, including
+	// when the workspace has withdrawn its last envelope for this device.
+	device.DeviceEnvelope = nil
+	if device.Status == workspaceDeviceStatusActive {
+		for _, envelope := range lookup.DeviceEnvelopes {
+			if envelope.RecipientID == device.DeviceKeyID && envelope.RecipientKind == "device" && envelope.RevokedAt == nil {
+				next := envelope
+				device.DeviceEnvelope = &next
+				break
+			}
 		}
 	}
 	if err := writeWorkspaceDeviceFileAt(path, device); err != nil {

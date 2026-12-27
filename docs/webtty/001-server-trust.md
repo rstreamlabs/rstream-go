@@ -470,6 +470,9 @@ rstream webtty server --listen 127.0.0.1:8080 --auth-token-file ./token \
   --session-authority "$workspace_signing_key_id" --key-exchange required
 ```
 
+The approving device must receive its current key envelope from the
+workspace. A cached envelope alone cannot authorize a session.
+
 The signed approval binds both revisions and suite 3. It lasts five minutes
 by default and at most fifteen minutes. The server checks expiry at each
 admission. To withdraw access earlier, stop the dedicated listener and
