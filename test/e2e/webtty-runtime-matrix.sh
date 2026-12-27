@@ -248,66 +248,40 @@ cpp_client_text_with_home() {
   [ "$out" = "$expected" ]
 }
 
-go_client_remote_exit_before_eof() {
+client_remote_exit_before_eof() {
   local label=$1
   local expected_size=$2
-  shift 2
-  local fifo="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.fifo"
+  local format=$3
+  shift 3
   local output="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.out"
-  mkfifo "$fifo"
-  { dd if="$EARLY_EXIT_PAYLOAD" bs="$expected_size" count=1 status=none; sleep 5; } >"$fifo" &
-  local producer=$!
-  PIDS+=("$producer")
-  local started
-  started=$(python3 -c 'import time; print(time.monotonic())')
   local rc=0
-  python3 "$ROOT/test/e2e/run_with_deadline.py" "$TIMEOUT_SECONDS" "$RSTREAM" webtty exec "$@" -- /usr/bin/env python3 -c "import sys; print(len(sys.stdin.buffer.read($expected_size)))" <"$fifo" >"$output" 2>&1 || rc=$?
-  local finished
-  finished=$(python3 -c 'import time; print(time.monotonic())')
-  kill "$producer" 2>/dev/null || true
-  wait "$producer" 2>/dev/null || true
+  python3 "$ROOT/test/e2e/run_with_deadline.py" \
+    --open-stdin "$EARLY_EXIT_PAYLOAD" --exit-after-input 4 \
+    "$TIMEOUT_SECONDS" "$@" -- /usr/bin/env python3 -c \
+    "import sys; print(len(sys.stdin.buffer.read($expected_size)))" >"$output" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     cat "$output"
     return "$rc"
   fi
-  python3 - "$started" "$finished" <<'PY' || return 1
-import sys
-elapsed = float(sys.argv[2]) - float(sys.argv[1])
-if elapsed >= 4:
-    raise SystemExit(f"client waited {elapsed:.3f}s for local stdin EOF after remote exit")
-PY
-  python3 "$ROOT/test/e2e/webtty_exec_assert.py" "$expected_size" --newline <"$output"
+  if [ "$format" = "json" ]; then
+    python3 "$ROOT/test/e2e/webtty_exec_assert.py" "$expected_size" --newline <"$output"
+  else
+    [ "$(cat "$output")" = "$expected_size" ]
+  fi
+}
+
+go_client_remote_exit_before_eof() {
+  local label=$1
+  local expected_size=$2
+  shift 2
+  client_remote_exit_before_eof "$label" "$expected_size" json "$RSTREAM" webtty exec "$@"
 }
 
 cpp_client_remote_exit_before_eof() {
   local label=$1
   local expected_size=$2
   shift 2
-  local fifo="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.fifo"
-  local output="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.out"
-  mkfifo "$fifo"
-  { dd if="$EARLY_EXIT_PAYLOAD" bs="$expected_size" count=1 status=none; sleep 5; } >"$fifo" &
-  local producer=$!
-  PIDS+=("$producer")
-  local started
-  started=$(python3 -c 'import time; print(time.monotonic())')
-  local rc=0
-  python3 "$ROOT/test/e2e/run_with_deadline.py" "$TIMEOUT_SECONDS" "$CPP_CLIENT" "$@" -i -T -- /usr/bin/env python3 -c "import sys; print(len(sys.stdin.buffer.read($expected_size)))" <"$fifo" >"$output" 2>&1 || rc=$?
-  local finished
-  finished=$(python3 -c 'import time; print(time.monotonic())')
-  kill "$producer" 2>/dev/null || true
-  wait "$producer" 2>/dev/null || true
-  if [ "$rc" -ne 0 ]; then
-    cat "$output"
-    return "$rc"
-  fi
-  python3 - "$started" "$finished" <<'PY' || return 1
-import sys
-elapsed = float(sys.argv[2]) - float(sys.argv[1])
-if elapsed >= 4:
-    raise SystemExit(f"client waited {elapsed:.3f}s for local stdin EOF after remote exit")
-PY
-  [ "$(cat "$output")" = "$expected_size" ]
+  client_remote_exit_before_eof "$label" "$expected_size" text "$CPP_CLIENT" "$@" -i -T
 }
 
 go_client_archive() {
