@@ -2595,6 +2595,22 @@ func TestWebTTYExplicitAuthorizedClientSourceConfigured(t *testing.T) {
 	}
 }
 
+func TestWebTTYAuthorizedClientKeyringRejectsConflictingSources(t *testing.T) {
+	cmd := newTestWebTTYServerCommand()
+	if err := cmd.Flags().Set("authorized-client-keyring", "client.pub.json"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(webTTYAuthorizedClientKeysEnv, "")
+	t.Setenv(webTTYAuthorizedClientsFileEnv, "other.json")
+	if _, err := webTTYAuthorizedClientSigningKeyResolver(cmd, nil, true, nil, webtty.CryptoPolicy{}); err == nil || !strings.Contains(err.Error(), "another authorization source") {
+		t.Fatalf("expected conflicting authorization sources, got %v", err)
+	}
+	t.Setenv(webTTYAuthorizedClientsFileEnv, "")
+	if _, err := webTTYAuthorizedClientSigningKeyResolver(cmd, &webTTYServerEnrollmentFile{}, true, nil, webtty.CryptoPolicy{}); err == nil || !strings.Contains(err.Error(), "unregistered") {
+		t.Fatalf("expected registration conflict, got %v", err)
+	}
+}
+
 func TestWebTTYAuthorizedClientSigningKeyResolverIsDisabledForWorkspaceManaged(t *testing.T) {
 	cmd := newTestWebTTYServerCommand()
 	enrollment := &webTTYServerEnrollmentFile{EncryptionPolicy: webTTYServerEncryptionPolicyWorkspaceManaged}

@@ -162,7 +162,7 @@ func TestWebTTYClientApprovals(t *testing.T) {
 			t.Errorf("suite %d allowed=%v: %v", tc.suite, tc.allowed, err)
 		}
 	}
-	for _, input := range []string{"[]", "[" + one + "," + one + "]", `[{"keyring":` + string(keyringPublic(t, other)) + `}]`, `[{"authentication":"auto","keyring":` + string(keyringPublic(t, other)) + `}]`} {
+	for _, input := range []string{"[]", "[" + one + "," + one + "]", `[{"session":null,` + one[1:] + "]", `[{"keyring":` + string(keyringPublic(t, other)) + `}]`, `[{"authentication":"auto","keyring":` + string(keyringPublic(t, other)) + `}]`} {
 		if _, err := parseClientAuthorizations([]byte(input), clock, nil, CryptoPolicy{}, ""); err == nil {
 			t.Fatal("invalid approvals accepted")
 		}

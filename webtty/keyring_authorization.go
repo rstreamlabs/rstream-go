@@ -34,8 +34,28 @@ func parseClientAuthorizations(data []byte, clock func() time.Time, server *Keyr
 	}
 	var entries []clientAuthorization
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
-		if err := json.Unmarshal(data, &entries, json.RejectUnknownMembers(true)); err != nil || len(entries) == 0 || len(entries) > 64 {
-			return nil, invalid
+		if authority == "" {
+			var approvals []struct {
+				Keyring        keyringDocument   `json:"keyring"`
+				Authentication PostQuantumPolicy `json:"authentication"`
+			}
+			if err := json.Unmarshal(data, &approvals, json.RejectUnknownMembers(true)); err != nil || len(approvals) == 0 || len(approvals) > 64 {
+				return nil, invalid
+			}
+			for _, approval := range approvals {
+				entries = append(entries, clientAuthorization{Keyring: approval.Keyring, Authentication: approval.Authentication})
+			}
+		} else {
+			var approvals []struct {
+				Keyring keyringDocument  `json:"keyring"`
+				Session *sessionApproval `json:"session"`
+			}
+			if err := json.Unmarshal(data, &approvals, json.RejectUnknownMembers(true)); err != nil || len(approvals) == 0 || len(approvals) > 64 {
+				return nil, invalid
+			}
+			for _, approval := range approvals {
+				entries = append(entries, clientAuthorization{Keyring: approval.Keyring, Session: approval.Session})
+			}
 		}
 	} else {
 		var doc keyringDocument

@@ -1405,7 +1405,10 @@ func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *we
 		return nil, nil
 	}
 	if cmd.Flags().Changed("authorized-client-keyring") {
-		if cmd.Flags().Changed("authorized-clients-file") || cmd.Flags().Changed("authorized-client-key") || os.Getenv(webTTYAuthorizedClientKeysEnv) != "" {
+		if enrollment != nil {
+			return nil, errors.New("--authorized-client-keyring requires an unregistered WebTTY server")
+		}
+		if cmd.Flags().Changed("authorized-clients-file") || cmd.Flags().Changed("authorized-client-key") || os.Getenv(webTTYAuthorizedClientKeysEnv) != "" || os.Getenv(webTTYAuthorizedClientsFileEnv) != "" {
 			return nil, fmt.Errorf("--authorized-client-keyring cannot be combined with another authorization source")
 		}
 		path, err := webTTYRingPath(cmd, "authorized-client-keyring")
