@@ -22,5 +22,21 @@
   {"name":"hybrid authentication only","server":[3,4,5],"client":[4,5],"policies":[{"keyExchange":"disabled","authentication":"required"}],"selected":5},
   {"name":"hybrid exchange only","server":[4,3,1],"client":[1,3,4],"policies":[{"authentication":"disabled"}],"selected":3},
   {"name":"require both","server":[3,5],"client":[3,5],"policies":[{"keyExchange":"required","authentication":"required"}],"error":"no-match"},
-  {"name":"authentication minimum across authorities","server":[3,4,6],"client":[3,4,6],"policies":[{"authentication":"required"},{"suites":[3,6]}],"selected":6}
+  {"name":"authentication minimum across authorities","server":[3,4,6],"client":[3,4,6],"policies":[{"authentication":"required"},{"suites":[3,6]}],"selected":6},
+  {"name":"all suites, exchange preferred, authentication preferred","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"preferred","authentication":"preferred"}],"selected":4},
+  {"name":"all suites, exchange preferred, authentication required","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"preferred","authentication":"required"}],"selected":4},
+  {"name":"all suites, exchange preferred, authentication disabled","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"preferred","authentication":"disabled"}],"selected":3},
+  {"name":"all suites, exchange required, authentication preferred","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"required","authentication":"preferred"}],"selected":4},
+  {"name":"all suites, exchange required, authentication required","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"required","authentication":"required"}],"selected":4},
+  {"name":"all suites, exchange required, authentication disabled","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"required","authentication":"disabled"}],"selected":3},
+  {"name":"all suites, exchange disabled, authentication preferred","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"disabled","authentication":"preferred"}],"selected":5},
+  {"name":"all suites, exchange disabled, authentication required","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"disabled","authentication":"required"}],"selected":5},
+  {"name":"all suites, exchange disabled, authentication disabled","server":[1,2,3,5,6,4],"client":[6,5,3,4,2,1],"policies":[{"keyExchange":"disabled","authentication":"disabled"}],"selected":1},
+  {"name":"dual server and composite signer","server":[4,3],"client":[4],"policies":[],"selected":4},
+  {"name":"dual server and classical signer","server":[4,3],"client":[3],"policies":[],"selected":3},
+  {"name":"dual server and client requiring both","server":[4,3],"client":[4,3],"policies":[{"authentication":"required","keyExchange":"required"}],"selected":4},
+  {"name":"dual server enforces device minimum","server":[4,3],"client":[3],"policies":[{"authentication":"required"}],"error":"no-match"},
+  {"name":"dual server denies legacy client","server":[4,3],"client":[1],"policies":[],"error":"no-match"},
+  {"name":"dual server with revoked secondary authorization","server":[4,3],"client":[3],"policies":[{"suites":[4]}],"error":"no-match"},
+  {"name":"dual server disallows classical when required by client","server":[4,3],"client":[4],"policies":[{"authentication":"disabled"}],"error":"no-match"}
 ]

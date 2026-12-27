@@ -372,6 +372,38 @@ signing option where policy permits. Both peers verify the offers and
 selection before command execution. A failed handshake ends the attempt.
 Updating a public history requires reloading it on the verifying host.
 
+### Identity and suite selection
+
+Pin the identity ID and the fingerprint of its initial public history
+through a trusted channel. The ID stays fixed when keys change. The
+fingerprint identifies one signed revision. Keep the latest accepted
+revision for each identity and purpose. A valid signature alone cannot
+establish that a newly received history is current.
+
+The primary signing key authorizes changes to the history. An optional
+independent ECDSA P-256 key can authenticate sessions. It cannot authorize
+a change of keys. Both clients must verify the whole history, including
+composite signatures, even when a session uses ECDSA P-256.
+
+Each peer offers complete suites supported by its active keys, runtime
+and policy. The client also checks the server pin and every recipient.
+The following table gives the eligible suite IDs in preference order
+when all six suites are available. Within a pair in parentheses, the
+server order decides. Each additional restriction removes candidates.
+An empty intersection stops the connection.
+
+| Key exchange | Authentication preferred | Authentication required | Authentication disabled |
+| --- | --- | --- | --- |
+| Preferred | 4, 3, (5, 6), (1, 2) | 4, (5, 6) | 3, (1, 2) |
+| Required | 4, 3 | 4 | 3 |
+| Disabled | (5, 6), (1, 2) | (5, 6) | (1, 2) |
+
+For example, a server with X-Wing and both signing keys offers 4 and 3.
+A client with a composite signing key and X-Wing can select 4. A client
+with ECDSA P-256 and X-Wing can select 3 if permitted. Both sessions use
+the same server identity. Requiring hybrid authentication excludes the
+second client. An invalid proof ends the handshake for either suite.
+
 ## Local trust files
 
 WebTTY files live under the WebTTY subtree, separate from workspace-managed

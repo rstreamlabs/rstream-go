@@ -53,3 +53,53 @@ func TestCryptoSuiteCatalogue(t *testing.T) {
 		}
 	}
 }
+
+// Exercise every pair of nonempty offers against the independent policy axes.
+// Lists specify the expected order for the server order 1,2,3,4,5,6.
+func TestCryptoSuitePolicyMatrix(t *testing.T) {
+	const (
+		prefer  = PostQuantumPreferred
+		require = PostQuantumRequired
+		disable = PostQuantumDisabled
+	)
+	matrix := []struct {
+		exchange, authentication PostQuantumPolicy
+		order                    []CryptoSuiteID
+	}{
+		{prefer, prefer, []CryptoSuiteID{4, 3, 5, 6, 1, 2}},
+		{prefer, require, []CryptoSuiteID{4, 5, 6}},
+		{prefer, disable, []CryptoSuiteID{3, 1, 2}},
+		{require, prefer, []CryptoSuiteID{4, 3}},
+		{require, require, []CryptoSuiteID{4}},
+		{require, disable, []CryptoSuiteID{3}},
+		{disable, prefer, []CryptoSuiteID{5, 6, 1, 2}},
+		{disable, require, []CryptoSuiteID{5, 6}},
+		{disable, disable, []CryptoSuiteID{1, 2}},
+	}
+	var offers [64][]CryptoSuiteID
+	for mask := range offers {
+		for id := CryptoSuiteID(1); id <= 6; id++ {
+			if mask&(1<<(id-1)) != 0 {
+				offers[mask] = append(offers[mask], id)
+			}
+		}
+	}
+	for i, server := range offers[1:] {
+		for j, client := range offers[1:] {
+			common := (i + 1) & (j + 1)
+			for _, row := range matrix {
+				var want CryptoSuiteID
+				for _, id := range row.order {
+					if common&(1<<(id-1)) != 0 {
+						want = id
+						break
+					}
+				}
+				got, err := SelectCryptoSuite(server, client, CryptoPolicy{KeyExchange: row.exchange}, CryptoPolicy{Authentication: row.authentication})
+				if got.ID != want || (want == 0 && !errors.Is(err, ErrNoCryptoSuite)) || (want != 0 && err != nil) {
+					t.Fatalf("server %v client %v policy %+v: got %d, %v, want %d", server, client, row, got.ID, err, want)
+				}
+			}
+		}
+	}
+}
