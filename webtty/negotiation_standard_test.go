@@ -144,7 +144,7 @@ func TestWebTTYClientApprovals(t *testing.T) {
 	clock := func() time.Time { return now }
 	one := `{"authentication":"required","keyring":` + string(keyringPublic(t, dual)) + `}`
 	two := `{"authentication":"disabled","keyring":` + string(keyringPublic(t, other)) + `}`
-	resolve, err := parseClientAuthorizations([]byte("["+one+","+two+"]"), clock)
+	resolve, err := parseClientAuthorizations([]byte("["+one+","+two+"]"), clock, nil, CryptoPolicy{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestWebTTYClientApprovals(t *testing.T) {
 		}
 	}
 	for _, input := range []string{"[]", "[" + one + "," + one + "]", `[{"keyring":` + string(keyringPublic(t, other)) + `}]`, `[{"authentication":"auto","keyring":` + string(keyringPublic(t, other)) + `}]`} {
-		if _, err := parseClientAuthorizations([]byte(input), clock); err == nil {
+		if _, err := parseClientAuthorizations([]byte(input), clock, nil, CryptoPolicy{}, ""); err == nil {
 			t.Fatal("invalid approvals accepted")
 		}
 	}

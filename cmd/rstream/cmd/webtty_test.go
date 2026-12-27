@@ -2598,7 +2598,7 @@ func TestWebTTYExplicitAuthorizedClientSourceConfigured(t *testing.T) {
 func TestWebTTYAuthorizedClientSigningKeyResolverIsDisabledForWorkspaceManaged(t *testing.T) {
 	cmd := newTestWebTTYServerCommand()
 	enrollment := &webTTYServerEnrollmentFile{EncryptionPolicy: webTTYServerEncryptionPolicyWorkspaceManaged}
-	resolver, err := webTTYAuthorizedClientSigningKeyResolver(cmd, enrollment, true)
+	resolver, err := webTTYAuthorizedClientSigningKeyResolver(cmd, enrollment, true, nil, webtty.CryptoPolicy{})
 	if err != nil {
 		t.Fatalf("webTTYAuthorizedClientSigningKeyResolver() error = %v", err)
 	}

@@ -60,6 +60,17 @@ func newWebTTYKeyringCommand() *cobra.Command {
 		}
 		group.AddCommand(cmd)
 	}
+	grant := &cobra.Command{
+		Use: "approve-session", Short: "Approve a temporary X-Wing session with a trusted workspace signer",
+		Args: cobra.NoArgs, SilenceUsage: true, RunE: runWebTTYSessionApproval,
+	}
+	grant.Flags().String("workspace-id", "", "workspace of the approving device")
+	grant.Flags().String("server", "", "verified server public history")
+	grant.Flags().String("client", "", "verified client public history")
+	grant.Flags().String("server-fingerprint", "", "trusted server history fingerprint")
+	grant.Flags().String("client-fingerprint", "", "trusted client history fingerprint")
+	grant.Flags().Duration("valid-for", 5*time.Minute, "new session admission window (maximum 15m)")
+	group.AddCommand(grant)
 	return group
 }
 
@@ -201,4 +212,62 @@ func newWebTTYKeyringRevision(cmd *cobra.Command, current *webtty.Keyring, now t
 		return current.Rotate(options)
 	}
 	return webtty.GenerateKeyring(options)
+}
+
+func runWebTTYSessionApproval(cmd *cobra.Command, _ []string) error {
+	workspace, _ := cmd.Flags().GetString("workspace-id")
+	validity, _ := cmd.Flags().GetDuration("valid-for")
+	if workspace == "" || validity < time.Second || validity > 15*time.Minute || validity%time.Second != 0 {
+		return errors.New("an active workspace and a valid session approval window are required")
+	}
+	load := func(name string) (*webtty.Keyring, error) {
+		ring, err := webTTYPublicRing(cmd, name)
+		if err != nil {
+			return nil, err
+		}
+		pin, _ := cmd.Flags().GetString(name + "-fingerprint")
+		if pin != ring.Fingerprint() {
+			return nil, fmt.Errorf("unverified %s history", name)
+		}
+		return ring, nil
+	}
+	server, err := load("server")
+	if err != nil {
+		return err
+	}
+	peer, err := load("client")
+	if err != nil {
+		return err
+	}
+	runtime, err := resolveControlPlane(cmd, true)
+	if err != nil {
+		return err
+	}
+	trust, err := workspaceTrustedDeviceForServerTrust(cmd.Context(), newRuntimeControlPlaneClient(runtime.Resolved), workspace)
+	if err != nil {
+		return err
+	}
+	if !trust.device.hybrid() || trust.bundle == nil || trust.bundle.CryptoSuite != workspaceHybridSuite || trust.device.WorkspaceID != workspace {
+		return errors.New("a trusted hybrid workspace device is required")
+	}
+	if err := validateWorkspacePrivateBundle(trust.bundle, trust.envelope.KeysetID); err != nil {
+		return err
+	}
+	signer, err := workspaceBundleSigner(trust.bundle)
+	if err != nil {
+		return err
+	}
+	authority, err := webtty.DecodeE2EKeyMaterial(trust.bundle.PublicSigningKey, 0, "workspace signing authority")
+	if err != nil {
+		return err
+	}
+	data, err := webtty.IssueSessionApproval(server, peer, authority, signer, time.Now(), validity)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Workspace signing key ID:", webtty.EncodeE2EKeyMaterial(webtty.WebTTYSigningKeyID(authority))); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
+	return err
 }

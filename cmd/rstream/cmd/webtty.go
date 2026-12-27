@@ -418,6 +418,9 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 	if !protected && (policy.Suites != nil || policy.Authentication != "" || policy.KeyExchange != "" || cmd.Flags().Changed("authorized-client-keyring")) {
 		return fmt.Errorf("WebTTY cryptographic policy requires end-to-end encryption")
 	}
+	if authority, changed := stringFlagValue(cmd, "session-authority"); changed && (authority == "" || serverEnrollment != nil || payloadCryptoConfig.Keyring == nil || !cmd.Flags().Changed("authorized-client-keyring")) {
+		return errors.New("--session-authority requires a private keyring and a session approval file on an unregistered server")
+	}
 	workspaceManagedServer := webTTYServerEnrollmentWorkspaceManaged(serverEnrollment)
 	if workspaceManagedServer && webTTYExplicitAuthorizedClientSourceConfigured(cmd) {
 		return fmt.Errorf("workspace-managed WebTTY servers use trusted workspace devices for client authorization; remove --authorized-client-key, --authorized-clients-file, and %s", webTTYAuthorizedClientKeysEnv)
@@ -429,7 +432,7 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 		if err != nil {
 			return err
 		}
-		authorizedClientSigningKeyResolver, err = webTTYAuthorizedClientSigningKeyResolver(cmd, serverEnrollment, protected)
+		authorizedClientSigningKeyResolver, err = webTTYAuthorizedClientSigningKeyResolver(cmd, serverEnrollment, protected, payloadCryptoConfig.Keyring, policy)
 		if err != nil {
 			return err
 		}
@@ -917,6 +920,7 @@ func addWebTTYServerFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("e2e", false, "require end-to-end encrypted WebTTY terminal content")
 	cmd.Flags().String("identity", "", "named local WebTTY server identity")
 	addWebTTYCryptoFlags(cmd)
+	cmd.Flags().String("session-authority", "", "pinned workspace signing key ID for session-only approvals")
 	cmd.Flags().String("authorized-client-keyring", "", "trusted WebTTY client public keyring or list of approved keyrings")
 	cmd.Flags().String("identity-file", "", "local WebTTY server identity file")
 	cmd.Flags().StringArray("authorized-client-key", nil, "authorized WebTTY client signing key, as signing_key_id:signing_public_key")
@@ -1393,7 +1397,7 @@ func webTTYExplicitAuthorizedClientSourceConfigured(cmd *cobra.Command) bool {
 	return false
 }
 
-func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *webTTYServerEnrollmentFile, e2eActive bool) (webtty.AuthorizedClientSigningKeyResolver, error) {
+func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *webTTYServerEnrollmentFile, e2eActive bool, server *webtty.Keyring, policy webtty.CryptoPolicy) (webtty.AuthorizedClientSigningKeyResolver, error) {
 	if !e2eActive {
 		return nil, nil
 	}
@@ -1408,7 +1412,8 @@ func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *we
 		if err != nil {
 			return nil, err
 		}
-		return webtty.LoadAuthorizedClientKeyrings(path)
+		authority, _ := cmd.Flags().GetString("session-authority")
+		return webtty.LoadAuthorizedClientKeyrings(path, server, policy, authority)
 	}
 	path, err := webTTYAuthorizedClientsPathFromFlags(cmd, enrollment)
 	if err != nil {

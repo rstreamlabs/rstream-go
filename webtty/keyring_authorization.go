@@ -12,21 +12,22 @@ import (
 
 type clientAuthorization struct {
 	Keyring        keyringDocument   `json:"keyring"`
-	Authentication PostQuantumPolicy `json:"authentication"`
+	Authentication PostQuantumPolicy `json:"authentication,omitempty"`
+	Session        *sessionApproval  `json:"session,omitempty"`
 }
 
 // LoadAuthorizedClientKeyrings loads either a single pinned public history
 // or a bounded list of individually approved client histories. Admission
 // checks the signing key's validity again on every proof.
-func LoadAuthorizedClientKeyrings(path string) (AuthorizedClientSigningKeyResolver, error) {
+func LoadAuthorizedClientKeyrings(path string, server *Keyring, policy CryptoPolicy, authority string) (AuthorizedClientSigningKeyResolver, error) {
 	data, err := readKeyringFile(path, false)
 	if err != nil {
 		return nil, err
 	}
-	return parseClientAuthorizations(data, time.Now)
+	return parseClientAuthorizations(data, time.Now, server, policy, authority)
 }
 
-func parseClientAuthorizations(data []byte, clock func() time.Time) (AuthorizedClientSigningKeyResolver, error) {
+func parseClientAuthorizations(data []byte, clock func() time.Time, server *Keyring, policy CryptoPolicy, authority string) (AuthorizedClientSigningKeyResolver, error) {
 	invalid := errors.New("invalid WebTTY client keyring authorization")
 	if len(data) > maxKeyringSize {
 		return nil, invalid
@@ -53,11 +54,21 @@ func parseClientAuthorizations(data []byte, clock func() time.Time) (AuthorizedC
 	now := clock()
 	for _, entry := range entries {
 		ring, err := validateKeyring(entry.Keyring, false)
-		if err != nil || ring.Usage() != IdentityEndpoint || !ring.Active(now) || identities[ring.ID()] || entry.Authentication == "" {
+		if err != nil || ring.Usage() != IdentityEndpoint || !ring.Active(now) || identities[ring.ID()] {
 			return nil, invalid
 		}
 		identities[ring.ID()] = true
 		g := entry.Keyring.History[len(entry.Keyring.History)-1]
+		if a := entry.Session; a != nil {
+			if authority != EncodeE2EKeyMaterial(WebTTYSigningKeyID(a.Authority)) || entry.Authentication != "" || policy.KeyExchange != PostQuantumRequired || !policy.Authentication.allows(false) || a.verify(server, ring, now) != nil {
+				return nil, errSessionApproval
+			}
+			g.NotBefore = max(g.NotBefore, a.From)
+			g.NotAfter = min(g.NotAfter, a.Until)
+			entry.Authentication = PostQuantumDisabled
+		} else if entry.Authentication == "" || authority != "" {
+			return nil, invalid
+		}
 		count := len(keys)
 		for _, k := range g.Signing {
 			id := string(k.ID)

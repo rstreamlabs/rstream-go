@@ -631,6 +631,7 @@ clients = [
 ]
 (root / "clients.json").write_text(json.dumps(clients))
 PYCLIENTS
+  authority=$(node "$ROOT/test/e2e/webtty-session-approval.mjs" "$JS_ROOT" "$TMP_DIR")
   mixed_clients() {
     local address=$1 first second rc=0
     go_exec_text hybrid --url "ws://$address" --keyring "$TMP_DIR/composite.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf hybrid" &
@@ -648,6 +649,14 @@ PYCLIENTS
     else
       start_cpp_server "negotiation-cpp" --uri="$ring_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/clients.json"
     fi
+    approval_addr="127.0.0.1:$(reserve_port)"
+    if [ "$native" = go ]; then
+      start_go_server "approval-go" --listen "$approval_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/session.json" --key-exchange required --session-authority "$authority"
+    else
+      start_cpp_server "approval-cpp" --uri="$approval_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/session.json" --key-exchange=required --session-authority="$authority"
+    fi
+    wait_tcp "$approval_addr"
+    run_case "session-approval/$native-server/ws/xwing" go_exec_text approved --url "ws://$approval_addr" --keyring "$TMP_DIR/classical.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf approved"
     wait_tcp "$ring_addr"
     run_case "mixed-clients/$native-server/ws/same-identity" mixed_clients "$ring_addr"
     for suite in 4 3 5 1 6 2; do

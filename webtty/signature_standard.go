@@ -35,3 +35,7 @@ func signComposite(private, message []byte) ([]byte, error) {
 func verifyComposite(public, message, signature []byte) error {
 	return compositesig.Verify(public, message, signature, compositeContext)
 }
+
+func verifyWorkspaceApproval(public, message, signature []byte) error {
+	return compositesig.Verify(public, message, signature, "rstream-workspace-v2")
+}

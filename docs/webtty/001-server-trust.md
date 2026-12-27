@@ -438,6 +438,46 @@ identities, shared signing keys and inactive approvals at startup. Expiry is
 checked again at admission. After a key change, rebuild the list from
 verified histories and reload the server.
 
+### Time-limited session approvals
+
+For an unregistered WebTTY server, a trusted hybrid workspace device can
+approve a separate X-Wing and ECDSA P-256 client for a short admission
+window. The server operator must opt in and independently pin the workspace
+signing key ID. This client receives no workspace key bundle and cannot use
+the approval to manage devices or perform recovery. Registered servers keep
+their existing enrollment and authorization requirements.
+
+On the approving device, verify both public history fingerprints through
+a trusted channel. Use the server's dual-signature history and a dedicated
+client history supporting only suite 3.
+
+```sh
+rstream webtty identity keyring approve-session \
+  --workspace-id "$workspace_id" --valid-for 5m \
+  --server server.pub.json --server-fingerprint "$server_fingerprint" \
+  --client client.pub.json --client-fingerprint "$client_fingerprint" \
+  > session.json
+```
+
+The command checks the device's current workspace status before signing.
+It prints the signing key ID on standard error. Compare it with the
+independently trusted ID before starting the server. Keep the approved
+file on the server, separate from permanent client authorizations.
+
+```sh
+rstream webtty server --listen 127.0.0.1:8080 --auth-token-file ./token \
+  --keyring server.json --authorized-client-keyring session.json \
+  --session-authority "$workspace_signing_key_id" --key-exchange required
+```
+
+The signed approval binds both revisions and suite 3. It lasts five minutes
+by default and at most fifteen minutes. The server checks expiry at each
+admission. To withdraw access earlier, stop the dedicated listener and
+remove the approval. Offline approval does not track later workspace
+revocations. Expiry alone does not close a running session. Use registered
+workspace-managed servers when current workspace membership must be checked
+at admission.
+
 ### Identity and suite selection
 
 Pin the identity ID and the fingerprint of its initial public history

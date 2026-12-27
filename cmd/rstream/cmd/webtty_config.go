@@ -49,6 +49,7 @@ type webTTYServerRuntimeE2EConfig struct {
 	CryptoSuites            *string  `yaml:"cryptoSuites,omitempty"`
 	KeyExchange             *string  `yaml:"keyExchange,omitempty"`
 	Authentication          *string  `yaml:"authentication,omitempty"`
+	SessionAuthority        *string  `yaml:"sessionAuthority,omitempty"`
 	AuthorizedClientKeyring *string  `yaml:"authorizedClientKeyring,omitempty"`
 	Keyring                 *string  `yaml:"keyring,omitempty"`
 	Enabled                 *bool    `yaml:"enabled,omitempty"`
@@ -156,6 +157,7 @@ func webTTYBindings(cfg *webTTYServerRuntimeConfig) webTTYRuntimeBindings {
 			{"login-user", "server.loginUser", &cfg.Server.LoginUser},
 			{"auth-token-file", "server.authTokenFile", &cfg.Server.AuthTokenFile},
 			{"keyring", "e2e.keyring", &cfg.E2E.Keyring},
+			{"session-authority", "e2e.sessionAuthority", &cfg.E2E.SessionAuthority},
 			{"authorized-client-keyring", "e2e.authorizedClientKeyring", &cfg.E2E.AuthorizedClientKeyring},
 			{"authentication", "e2e.authentication", &cfg.E2E.Authentication},
 			{"key-exchange", "e2e.keyExchange", &cfg.E2E.KeyExchange},
