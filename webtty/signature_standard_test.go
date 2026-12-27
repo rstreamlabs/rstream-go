@@ -65,13 +65,17 @@ func TestHybridEndpointProofs(t *testing.T) {
 func TestCompositeKeyringContinuity(t *testing.T) {
 	now := time.Unix(1910000000, 0)
 	options := keyringOptions(IdentityEndpoint, now)
-	options.Encryption = []KeyEnvelopeSuite{KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM, KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM}
+	options.Encryption = []KeyEnvelopeSuite{
+		KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM,
+		KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM,
+		KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce,
+	}
 	options.Signing = []SignatureSuite{SignatureSuiteMLDSA65ECDSAP384SHA512, SignatureSuiteECDSAP256SHA256}
 	first, err := GenerateKeyring(options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []CryptoSuiteID{1, 3, 4, 5} {
+	for _, id := range []CryptoSuiteID{1, 2, 3, 4, 5, 6} {
 		endpoint, err := first.Select(id, now)
 		if err != nil {
 			t.Fatal(err)
