@@ -3693,3 +3693,79 @@ func (c *blockingCloseControlConn) Close() error {
 	<-c.release
 	return nil
 }
+
+func TestConnectReportsUnexpectedHTTP(t *testing.T) {
+	for _, tc := range []struct{ name, reply, want string }{
+		{"bad request", "HTTP/1.1 400 private-reason\r\n\r\nprivate-body", "HTTP prefix"},
+		{"forbidden", "HTTP/1.1 403 Forbidden\r\nSet-Cookie: private-cookie\r\n\r\n", "HTTP prefix"},
+		{"prefix only", "HTTP", "HTTP prefix"},
+		{"oversized", "\x00\x01\x00\x00", "framed packet too large: 65536 bytes"},
+		{"short", "HTT", "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dialer := newQueuedDialer(1)
+			dialer.enqueue(func(conn net.Conn) error {
+				request, err := readPbMessage(bufio.NewReader(conn))
+				if err != nil {
+					return err
+				}
+				if request.GetOpenControlChannelReq() == nil {
+					return errUnexpectedTestMessage("OpenControlChannelReq")
+				}
+				if _, err := io.WriteString(conn, tc.reply); err != nil {
+					return err
+				}
+				if tc.reply == "HTTP" {
+					// Keep the peer open: the decoder must not wait for a status line.
+					var b [1]byte
+					if _, err := conn.Read(b[:]); err != io.EOF {
+						return fmt.Errorf("expected client close, got %v", err)
+					}
+				}
+				return nil
+			})
+			client := newTestClientWithDialer(dialer)
+			defer client.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			_, err := client.Connect(ctx, nil)
+			dialer.wait(t, 1)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-") {
+				t.Fatalf("Connect error = %v, want %q without response details", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDialPreservesHTTPPayloadAfterZeroRTTRequest(t *testing.T) {
+	const response = "HTTP/1.1 400 Bad Request\r\n\r\n"
+	dialer := newQueuedDialer(1)
+	dialer.enqueue(func(conn net.Conn) error {
+		request, err := readPbMessage(bufio.NewReader(conn))
+		if err != nil {
+			return err
+		}
+		if !request.GetStreamReq().GetZeroRtt().GetValue() {
+			return errUnexpectedTestMessage("zero RTT StreamReq")
+		}
+		_, err = io.WriteString(conn, response)
+		return err
+	})
+	client := newTestClientWithDialer(dialer)
+	defer client.Close()
+	client.ZeroRTT = nil // Use the default: no framed StreamRsp before application data.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	conn, err := client.Dial(ctx, Addr{IdOrName: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := readExactString(bufio.NewReader(conn), response); err != nil {
+		t.Fatal(err)
+	}
+	dialer.wait(t, 1)
+}
