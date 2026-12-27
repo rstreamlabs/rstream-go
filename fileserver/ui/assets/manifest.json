@@ -2,7 +2,7 @@
   "version": 1,
   "contractVersion": 1,
   "source": "rstream-nextjs/tools/build/generate-files-browser.tsx",
-  "sourceSHA256": "f7e318448032ba7771b1346e0d68c54f419cc10327086a492bc9828085f93632",
+  "sourceSHA256": "1fefb76bf044eb80e58e758abbe7eaf5f2b816380dfd1aa5015eaa9b73ea7ee7",
   "htmlSHA256": "c25cf3c76828f4dee7e9b87974f90976d0f89aa2f19abef14bbb16a3b900fdc1",
   "htmlBytes": 594228,
   "gzipBytes": 143766,
