@@ -123,7 +123,8 @@ func (s *session) sendServerHelloIfConfigured() error {
 	projectID := strings.TrimSpace(s.cfg.ProjectID)
 	serverID := strings.TrimSpace(s.cfg.ServerID)
 	transcript := ServerProofTranscript{
-		ProtocolVersion:       ProtocolVersionWebTTY1,
+		ProtocolVersion:       s.protocolVersion(),
+		NegotiationHash:       negotiationDigest(s.selection),
 		Transport:             string(s.transport),
 		WorkspaceID:           workspaceID,
 		ProjectID:             projectID,
@@ -142,7 +143,8 @@ func (s *session) sendServerHelloIfConfigured() error {
 		return err
 	}
 	return s.writeMessage(&pb.Message{Payload: &pb.Message_ServerHello{ServerHello: &pb.ServerHello{
-		ProtocolVersion:   pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1,
+		ProtocolVersion:   pb.ProtocolVersion(s.protocolVersion()),
+		Selection:         s.selection,
 		SessionNonce:      cloneBytes(nonce),
 		ServerIdentity:    endpointIdentityPublicToProto(identity),
 		PayloadSuites:     []pb.PayloadCipherSuite{pb.PayloadCipherSuite(payloadSuite)},
@@ -206,6 +208,9 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 		)
 	}
 	now := time.Now().UTC()
+	if s.cfg.EndpointKeyring != nil && !s.cfg.EndpointKeyring.Active(now) {
+		return ErrNoCryptoSuite
+	}
 	if err := validateClientProofTimeWindow(proof, now); err != nil {
 		return fmt.Errorf("%w: %v", errWebTTYClientProofInvalid, err)
 	}
@@ -220,7 +225,8 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 	credential := webTTYBytesValueBytes(proof.GetCredential())
 	credentialHash := HashWebTTYClientCredential(credential)
 	transcript := ClientProofTranscript{
-		ProtocolVersion:       ProtocolVersionWebTTY1,
+		ProtocolVersion:       s.protocolVersion(),
+		NegotiationHash:       negotiationDigest(s.selection),
 		Transport:             string(s.transport),
 		WorkspaceID:           s.cfg.WorkspaceID,
 		ProjectID:             s.cfg.ProjectID,
@@ -235,10 +241,11 @@ func (s *session) verifyClientProof(ctx context.Context, openCfg *pb.Open) error
 		SessionKeyGrantHash:   sessionKeyGrantHash,
 		CommandConfigHash:     configHash,
 		ClientPrincipalID:     webTTYStringValueText(proof.GetPrincipalId()),
-		ClientSigningKeyID:    proof.SigningKeyId,
-		ClientCredentialHash:  credentialHash,
-		IssuedAt:              proof.IssuedAt,
-		ExpiresAt:             proof.ExpiresAt,
+		ClientDeviceID:        clientDeviceID, ClientBrowserID: clientBrowserID,
+		ClientSigningKeyID:   proof.SigningKeyId,
+		ClientCredentialHash: credentialHash,
+		IssuedAt:             proof.IssuedAt,
+		ExpiresAt:            proof.ExpiresAt,
 	}
 	expectedTranscriptHash := transcript.Hash()
 	if !bytes.Equal(proof.TranscriptHash, expectedTranscriptHash) {
@@ -322,7 +329,7 @@ func validateClientProofTimeWindow(proof *pb.ClientProof, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("WebTTY client proof expires_at is invalid: %w", err)
 	}
-	if expiresAt.Before(now) {
+	if !expiresAt.After(now) || !expiresAt.After(issuedAt) {
 		return fmt.Errorf("WebTTY client proof has expired")
 	}
 	if issuedAt.After(now.Add(5 * time.Second)) {
@@ -366,7 +373,8 @@ func (c *clientRuntime) verifyServerHello(hello *pb.ServerHello, transport WebTT
 		return fmt.Errorf("WebTTY server proof is required")
 	}
 	transcript := ServerProofTranscript{
-		ProtocolVersion:       ProtocolVersionWebTTY1,
+		ProtocolVersion:       ProtocolVersion(hello.ProtocolVersion),
+		NegotiationHash:       negotiationDigest(hello.Selection),
 		Transport:             string(transport),
 		WorkspaceID:           webTTYStringValueText(hello.GetWorkspaceId()),
 		ProjectID:             webTTYStringValueText(hello.GetProjectId()),
@@ -390,7 +398,7 @@ func (c *clientRuntime) verifyServerHello(hello *pb.ServerHello, transport WebTT
 }
 
 func validateWebTTYServerHelloCrypto(hello *pb.ServerHello) error {
-	if hello.ProtocolVersion != pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1 {
+	if hello.ProtocolVersion != pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1 && hello.ProtocolVersion != pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_2 {
 		return fmt.Errorf("unsupported WebTTY protocol version %d", hello.ProtocolVersion)
 	}
 	identity := hello.GetServerIdentity()
@@ -461,7 +469,8 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 	clientPrincipalID := strings.TrimSpace(c.cfg.ClientPrincipalID)
 	clientCredential := append([]byte(nil), c.cfg.ClientCredential...)
 	transcript := ClientProofTranscript{
-		ProtocolVersion:       ProtocolVersionWebTTY1,
+		ProtocolVersion:       ProtocolVersion(hello.ProtocolVersion),
+		NegotiationHash:       negotiationDigest(hello.Selection),
 		Transport:             string(transport),
 		WorkspaceID:           webTTYStringValueText(hello.GetWorkspaceId()),
 		ProjectID:             webTTYStringValueText(hello.GetProjectId()),
@@ -476,10 +485,11 @@ func (c *clientRuntime) clientProofForOpen(openCfg *pb.Open, hello *pb.ServerHel
 		SessionKeyGrantHash:   sessionKeyGrantHash,
 		CommandConfigHash:     configHash,
 		ClientPrincipalID:     clientPrincipalID,
-		ClientSigningKeyID:    c.cfg.EndpointIdentity.Signing.KeyID,
-		ClientCredentialHash:  HashWebTTYClientCredential(clientCredential),
-		IssuedAt:              issuedAt.Format(time.RFC3339),
-		ExpiresAt:             expiresAt.Format(time.RFC3339),
+		ClientDeviceID:        strings.TrimSpace(c.cfg.ClientDeviceID), ClientBrowserID: strings.TrimSpace(c.cfg.ClientBrowserID),
+		ClientSigningKeyID:   c.cfg.EndpointIdentity.Signing.KeyID,
+		ClientCredentialHash: HashWebTTYClientCredential(clientCredential),
+		IssuedAt:             issuedAt.Format(time.RFC3339),
+		ExpiresAt:            expiresAt.Format(time.RFC3339),
 	}
 	signingSuite, err := SigningSuite(c.cfg.EndpointIdentity.Signing.PublicKey)
 	if err != nil {

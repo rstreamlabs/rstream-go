@@ -125,6 +125,9 @@ func (r *Keyring) Revoke(at time.Time) (*Keyring, error) {
 }
 
 func newKeyGeneration(previous *Keyring, imported *WebTTYEndpointIdentity, options KeyringOptions) (*Keyring, error) {
+	if options.Encryption == nil && previous == nil && imported == nil {
+		options.Encryption = []KeyEnvelopeSuite{DefaultEndpointSuite().KeyEnvelope}
+	}
 	if len(options.Encryption) == 0 || len(options.Encryption) > 3 {
 		return nil, errors.New("invalid WebTTY keyring encryption suites")
 	}
@@ -159,6 +162,9 @@ func newKeyGeneration(previous *Keyring, imported *WebTTYEndpointIdentity, optio
 			}
 		} else {
 			signing = []SignatureSuite{SignatureSuiteECDSAP256SHA256}
+			if slices.Contains(options.Encryption, KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM) {
+				signing = []SignatureSuite{DefaultEndpointSuite().Signature}
+			}
 		}
 	}
 	if len(signing) < 1 || len(signing) > 2 || len(signing) == 2 && (signing[0] != SignatureSuiteMLDSA65ECDSAP384SHA512 || signing[1] != SignatureSuiteECDSAP256SHA256) {

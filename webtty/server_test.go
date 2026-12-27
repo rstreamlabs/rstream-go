@@ -2029,7 +2029,7 @@ func newTestE2ECryptoPairForSuite(t *testing.T, keyContext string, suite KeyEnve
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
 	}
-	clientIdentity, err := GenerateWebTTYEndpointIdentity()
+	clientIdentity, err := GenerateWebTTYEndpointIdentityForSuite(suite)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(client) error = %v", err)
 	}

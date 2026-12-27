@@ -27,6 +27,7 @@ const (
 type ProtocolVersion pb.ProtocolVersion
 
 const (
+	ProtocolVersionWebTTY2 ProtocolVersion = ProtocolVersion(pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_2)
 	ProtocolVersionWebTTY1 ProtocolVersion = ProtocolVersion(pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1)
 )
 
@@ -45,7 +46,10 @@ const (
 )
 
 type ClientProofTranscript struct {
+	ClientDeviceID        string
+	ClientBrowserID       string
 	ProtocolVersion       ProtocolVersion
+	NegotiationHash       []byte
 	Transport             string
 	WorkspaceID           string
 	ProjectID             string
@@ -92,6 +96,11 @@ func (t ClientProofTranscript) CanonicalBytes() []byte {
 	out = appendLengthPrefixed(out, t.ClientCredentialHash)
 	out = appendLengthPrefixedString(out, t.IssuedAt)
 	out = appendLengthPrefixedString(out, t.ExpiresAt)
+	if t.ProtocolVersion == ProtocolVersionWebTTY2 {
+		out = appendLengthPrefixed(out, t.NegotiationHash)
+		out = appendLengthPrefixedString(out, t.ClientDeviceID)
+		out = appendLengthPrefixedString(out, t.ClientBrowserID)
+	}
 	return out
 }
 
@@ -102,6 +111,7 @@ func (t ClientProofTranscript) Hash() []byte {
 
 type ServerProofTranscript struct {
 	ProtocolVersion       ProtocolVersion
+	NegotiationHash       []byte
 	Transport             string
 	WorkspaceID           string
 	ProjectID             string
@@ -132,6 +142,9 @@ func (t ServerProofTranscript) CanonicalBytes() []byte {
 	out = appendPayloadSuites(out, t.PayloadSuites)
 	out = appendKeyEnvelopeSuites(out, t.KeyEnvelopeSuites)
 	out = appendSignatureSuites(out, t.SignatureSuites)
+	if t.ProtocolVersion == ProtocolVersionWebTTY2 {
+		out = appendLengthPrefixed(out, t.NegotiationHash)
+	}
 	return out
 }
 

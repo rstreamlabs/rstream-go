@@ -37,7 +37,7 @@ func keyringPublic(t *testing.T, r *Keyring) []byte {
 
 func TestKeyringRotationAndReplayFIPSCompatible(t *testing.T) {
 	now := time.Unix(1910000000, 0)
-	identity, err := GenerateWebTTYEndpointIdentity()
+	identity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatal(err)
 	}

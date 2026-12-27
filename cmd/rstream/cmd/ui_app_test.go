@@ -492,7 +492,7 @@ func TestUIWebTTYSessionConfigResolvesWorkspaceManagedE2E(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -597,7 +597,7 @@ func TestUIWebTTYSessionConfigUsesKnownServerClientIdentity(t *testing.T) {
 	serverPublic := serverIdentity.Public()
 	knownServers := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(serverPublic.EncryptionKeyID),
@@ -676,7 +676,7 @@ func TestUIWebTTYSessionConfigRequestsIdentitySelectionWhenKnownServerHasNoClien
 	serverPublic := serverIdentity.Public()
 	knownServers := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(serverPublic.EncryptionKeyID),
@@ -765,7 +765,7 @@ func TestUIWebTTYSessionConfigSelectedIdentityCanBeRememberedAfterAck(t *testing
 	serverPublic := serverIdentity.Public()
 	knownServers := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(serverPublic.EncryptionKeyID),
@@ -848,7 +848,7 @@ func TestUIWebTTYSessionOpensWorkspaceManagedE2ERuntime(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}

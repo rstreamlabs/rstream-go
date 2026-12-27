@@ -52,11 +52,15 @@ func decodeWebTTYServerPublicKey(enrollment *webTTYServerEnrollmentFile) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	expectedSize := webtty.E2EX25519PublicKeySize
-	if suite == webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce {
-		expectedSize = webtty.E2EP256PublicKeySize
+	key, err := webtty.DecodeE2EKeyMaterial(enrollment.ServerPublicKey, 0, "WebTTY server public key")
+	if err != nil {
+		return nil, err
 	}
-	return webtty.DecodeE2EKeyMaterial(enrollment.ServerPublicKey, expectedSize, "WebTTY server public key")
+	recipient, err := webtty.E2ERecipientFromPublicKey(key)
+	if err != nil || recipient.KeyEnvelopeSuite != suite {
+		return nil, fmt.Errorf("WebTTY server public key does not match the enrolled algorithm")
+	}
+	return key, nil
 }
 
 var webTTYServerIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

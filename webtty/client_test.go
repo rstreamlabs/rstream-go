@@ -570,11 +570,11 @@ func TestBuildOpenMessageAdvertisesPayloadCrypto(t *testing.T) {
 }
 
 func TestBuildOpenMessageIncludesClientProofBoundToOpenAndServerHello(t *testing.T) {
-	serverIdentity, err := GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
 	}
-	clientIdentity, err := GenerateWebTTYEndpointIdentity()
+	clientIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(client) error = %v", err)
 	}

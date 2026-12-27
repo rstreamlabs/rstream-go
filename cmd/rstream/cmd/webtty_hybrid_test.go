@@ -39,7 +39,7 @@ func TestWebTTYHybridIdentityProfile(t *testing.T) {
 	if identity.Encryption.KeyEnvelopeSuite != webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM || len(identity.Encryption.PublicKey) != webtty.E2EXWingPublicKeySize {
 		t.Fatal("incorrect hybrid identity")
 	}
-	if err := cmd.Flags().Set("crypto-profile", "default"); err != nil {
+	if err := cmd.Flags().Set("crypto-profile", "classical"); err != nil {
 		t.Fatal(err)
 	}
 	if err := runWebTTYIdentityCreate(cmd); err == nil {
@@ -65,7 +65,7 @@ func TestWebTTYHybridKnownServerReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, profile := range []string{"default", "hybrid"} {
+	for _, profile := range []string{"classical", "hybrid"} {
 		t.Run(profile, func(t *testing.T) {
 			name := "operator-" + profile
 			create := newTestWebTTYIdentityCreateCommand(&bytes.Buffer{})
@@ -91,7 +91,7 @@ func TestWebTTYHybridKnownServerReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg, err := webTTYClientCryptoWithRuntime(t.Context(), cmd, nil)
-			if profile == "default" {
+			if profile == "classical" {
 				if err == nil || !strings.Contains(err.Error(), "--crypto-profile") {
 					t.Fatalf("expected guidance for incompatible operator identity, got %v", err)
 				}

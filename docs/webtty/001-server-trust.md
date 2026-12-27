@@ -26,16 +26,16 @@ Choose the same encryption profile on both hosts. In this walkthrough,
 replay. The server and operator each receive a separate envelope. The
 operator authenticates with a separate signing key.
 
-The commands below use the standard CLI's X25519 default. For experimental
-X-Wing support, add `--crypto-profile hybrid` to **both** `identity create`
-commands. Both hosts need a compatible standard build.
+A new standard identity uses X-Wing to protect the session key and a
+composite signing key for authentication. Each endpoint verifies both
+ML-DSA-65 and ECDSA P-384 before the server starts the command. Creating
+an identity under an existing name preserves its keys.
 
-To authenticate both peers with composite signatures, also pass
-`--signature mldsa65-ecdsa-p384-sha512` on each host. Each proof requires
-both an ML-DSA-65 signature and an ECDSA P-384 signature. Select
-`--signature ecdsa-p256-sha256` for compatibility with a classical peer.
-Run `identity show` to check each algorithm before distributing the
-public values.
+To connect to an older endpoint, choose compatible keys on both hosts.
+Use `--crypto-profile classical` for X25519 and ECDSA P-256. For peers
+that support X-Wing with ECDSA P-256, use `--crypto-profile hybrid
+--signature ecdsa-p256-sha256`. Confirm both algorithms with
+`rstream webtty identity show --name <name>`.
 
 On the server host, create its identity and print only the public endpoint value:
 
@@ -311,6 +311,49 @@ Only the primary signer can authorize a rotation or revocation. Omitting
 fresh signing keys.
 
 After expiry or loss of the current signer, use a fresh enrollment.
+
+## Negotiated sessions
+
+A named identity pins one pair of algorithms. To select a suite per
+session, provision both endpoints with keyrings and verify their public
+histories. Keep the private file on its owner’s host. For example, with
+a server listening on loopback and an operator on the same host, start
+the server with a private file named `token` containing a shared HTTP bearer token.
+
+```sh
+rstream webtty server --listen 127.0.0.1:8080 --e2e --auth-token-file ./token \
+  --keyring server.json --authorized-client-keyring operator.pub.json \
+  --key-exchange required
+```
+
+Open a session with the operator’s private keyring and the verified
+server history. Supply the transport credentials as usual.
+
+```sh
+rstream webtty exec --url ws://127.0.0.1:8080 --auth-token-file ./token \
+  --keyring operator.json --known-server-keyring server.pub.json \
+  --authentication required -- whoami
+```
+
+Each side can set `--key-exchange` and `--authentication` independently.
+`preferred` prioritizes eligible hybrid options. `required` excludes
+classical-only options on that axis. `disabled` excludes hybrid options
+on that axis. Here the server requires hybrid key establishment and the
+operator requires hybrid authentication. Only suite 4 satisfies both.
+
+| `--crypto-suites` ID | Key establishment | Mutual authentication |
+| --- | --- | --- |
+| 1 | X25519 | ECDSA P-256 |
+| 2 | P-256 | ECDSA P-256 |
+| 3 | X-Wing | ECDSA P-256 |
+| 4 | X-Wing | ML-DSA-65 and ECDSA P-384 |
+| 5 | X25519 | ML-DSA-65 and ECDSA P-384 |
+| 6 | P-256 | ML-DSA-65 and ECDSA P-384 |
+
+Use `--crypto-suites 4,3` to limit new sessions to X-Wing with either
+signing option where policy permits. Both peers verify the offers and
+selection before command execution. A failed handshake ends the attempt.
+Updating a public history requires reloading it on the verifying host.
 
 ## Local trust files
 

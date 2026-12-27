@@ -121,7 +121,7 @@ func init() {
 	webttyIdentityCreateCmd.Flags().String("name", "", "identity name")
 	webttyIdentityCreateCmd.Flags().String("identity-file", "", "local WebTTY endpoint identity file")
 	webttyIdentityCreateCmd.Flags().String("signature", "", "signing algorithm (ecdsa-p256-sha256, mldsa65-ecdsa-p384-sha512)")
-	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, fips-compatible)")
+	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, classical, fips-compatible)")
 	webttyIdentityCreateCmd.Flags().Bool("endpoint-identity", false, "print only the public endpoint identity")
 	webttyIdentityCreateCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityShowCmd.Flags().String("name", "", "identity name")
@@ -163,17 +163,28 @@ func runWebTTYIdentityCreate(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if !cmd.Flags().Changed("signature") {
-		identity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFileForSuite(identityPath, suite)
+	profile, _ := cmd.Flags().GetString("crypto-profile")
+	standard := profile == "" || strings.EqualFold(strings.TrimSpace(profile), "default")
+	if standard && !cmd.Flags().Changed("signature") {
+		identity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFile(identityPath)
 		if err != nil {
 			return fmt.Errorf("failed to create WebTTY identity: %w", err)
 		}
 		return writeWebTTYIdentityOutput(cmd, "created", name, identityPath, identity)
 	}
-	algorithm, _ := cmd.Flags().GetString("signature")
-	signature, err := webTTYSignatureAlgorithm(algorithm)
-	if err != nil {
-		return err
+	if standard {
+		suite = webtty.DefaultEndpointSuite().KeyEnvelope
+	}
+	signature := webtty.SignatureSuiteECDSAP256SHA256
+	if suite == webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM {
+		signature = webtty.DefaultEndpointSuite().Signature
+	}
+	if cmd.Flags().Changed("signature") {
+		algorithm, _ := cmd.Flags().GetString("signature")
+		signature, err = webTTYSignatureAlgorithm(algorithm)
+		if err != nil {
+			return err
+		}
 	}
 	if suite == webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce && signature != webtty.SignatureSuiteECDSAP256SHA256 {
 		return fmt.Errorf("the fips-compatible profile requires ecdsa-p256-sha256")
@@ -202,12 +213,14 @@ func webTTYIdentitySuiteFromProfile(cmd *cobra.Command) (webtty.KeyEnvelopeSuite
 	case "", "default":
 		algorithm := webtty.CurrentWebTTYKeyAlgorithm()
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(algorithm)
+	case "classical":
+		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmX25519)
 	case "hybrid":
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmXWing)
 	case "fips", "fips-compatible":
 		return webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce, nil
 	default:
-		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, fips-compatible)", profile)
+		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, classical, fips-compatible)", profile)
 	}
 }
 

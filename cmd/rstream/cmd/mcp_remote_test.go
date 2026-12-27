@@ -131,7 +131,7 @@ func TestMCPRemoteExposeWebTTYCommandUsesSharedTrustConfig(t *testing.T) {
 	}
 	doc := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "robot-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(serverIdentity.Encryption.KeyID),

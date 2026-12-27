@@ -11,7 +11,7 @@ import (
 	"github.com/rstreamlabs/rstream-go/config"
 )
 
-func readKeyringFile(path string) ([]byte, error) {
+func readKeyringFile(path string, private bool) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -19,8 +19,10 @@ func readKeyringFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxKeyringSize {
 		return nil, errors.New("invalid WebTTY keyring file")
 	}
-	if err := checkSensitiveFileMode(path); err != nil {
-		return nil, err
+	if private {
+		if err := checkSensitiveFileMode(path); err != nil {
+			return nil, err
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -34,9 +36,18 @@ func readKeyringFile(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, maxKeyringSize+1))
 }
 
+// LoadPublicKeyring reads a bounded public history from a trusted local file.
+func LoadPublicKeyring(path string) (*Keyring, error) {
+	data, err := readKeyringFile(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublicKeyring(data)
+}
+
 // LoadKeyring loads private key material from a bounded, owner-only file.
 func LoadKeyring(path string) (*Keyring, error) {
-	data, err := readKeyringFile(path)
+	data, err := readKeyringFile(path, true)
 	if err != nil {
 		return nil, err
 	}

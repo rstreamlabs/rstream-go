@@ -23,13 +23,15 @@ Select a profile when creating an identity. Existing identities keep their origi
 
 | Profile | Terminal payload suite | Session-key envelope suite | Availability |
 | --- | --- | --- | --- |
-| Standard default | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-x25519-hkdf-sha256-aes-256-gcm` | Standard build; X25519 encryption identity. |
-| `hybrid` | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-xwing-hkdf-sha256-aes-256-gcm` | Standard build with an X-Wing recipient identity. |
+| `classical` | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-x25519-hkdf-sha256-aes-256-gcm` | Standard build; X25519 encryption identity. |
+| `hybrid` (standard default) | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-xwing-hkdf-sha256-aes-256-gcm` | Standard build with an X-Wing recipient identity. |
 | `fips-compatible` | `aes-256-gcm-random-nonce` | `p256-hkdf-sha256-aes-256-gcm-random-nonce` | Standard and FIPS builds; P-256 ECDH, HKDF-SHA256, internally generated nonces. |
 
 For [explicit endpoint trust](../docs/webtty/001-server-trust.md#require-end-to-end-terminal-encryption),
-use `GenerateWebTTYEndpointIdentityForSuite(KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM)`
-to generate an experimental hybrid identity. The
+use `GenerateWebTTYEndpointIdentity()` to create a new identity for this
+build. On a standard build the two endpoints sign with ML-DSA-65 and ECDSA
+P-384. `GenerateEndpoint(CryptoSuiteXWingP256)` keeps X-Wing and uses
+ECDSA P-256 for interoperability. The
 [HPKE hybrid specification](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)
 is still a draft. Test both endpoints and recording replay before upgrades.
 X-Wing combines ML-KEM-768 and X25519 in HPKE
@@ -40,7 +42,11 @@ with the private seed when storing it. The length alone is ambiguous.
 The server signs its advertised suite. The client checks the pinned public
 identity and binds the grant to the selected suite. Every recipient of a
 session key must use the same suite. Terminal encryption uses AES-256-GCM
-and both endpoints still sign proofs with ECDSA P-256.
+in every profile. Set `SessionConfig.Keyrings` and `ServerConfig.EndpointKeyring`
+to negotiate among provisioned keys. `CryptoPolicy` limits eligible suites.
+See [negotiated sessions](../docs/webtty/001-server-trust.md#negotiated-sessions)
+for the suite IDs. After `OpenClientSession` succeeds, `ClientSession.CryptoSuite`
+reports the suite for an authenticated, encrypted opening.
 
 ChaCha20-Poly1305 identifiers are reserved. A FIPS build accepts only
 `fips-compatible` over WebTransport. Protocol interoperability, including browser WebCrypto, does not attest a CMVP-validated deployment. See the [FIPS profile](../docs/017-fips-140-3-profile.md) for artifact and transport boundaries.

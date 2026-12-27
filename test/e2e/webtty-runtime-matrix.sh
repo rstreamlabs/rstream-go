@@ -513,7 +513,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-js",
         "key_id": identity["encryption_key_id"],
@@ -611,6 +611,26 @@ if [ "$PROFILE" = "full-direct" ]; then
     done
   done
 
+  for role in client server; do
+    ring="$TMP_DIR/$role.keys"
+    "$RSTREAM" webtty identity keyring create --file "$ring" --signing mldsa65-ecdsa-p384-sha512,ecdsa-p256-sha256 --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1 --valid-for 1h >/dev/null
+    "$RSTREAM" webtty identity keyring public --file "$ring" >"$ring.pub"
+  done
+  for native in go cpp; do
+    ring_addr="127.0.0.1:$(reserve_port)"
+    if [ "$native" = go ]; then
+      start_go_server "negotiation-go" --listen "$ring_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/client.keys.pub"
+    else
+      start_cpp_server "negotiation-cpp" --uri="$ring_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/client.keys.pub"
+    fi
+    wait_tcp "$ring_addr"
+    for suite in 4 3 5 1; do
+      run_case "go-client/$native-server/ws/suite-$suite" go_exec_text "go-$suite" --url "ws://$ring_addr" --keyring "$TMP_DIR/client.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" --crypto-suites "$suite" -- /bin/sh -c "printf go-$suite"
+      run_case "cpp-client/$native-server/ws/suite-$suite" cpp_client_text "cpp-$suite" --uri="$ring_addr" --transport=websocket --keyring="$TMP_DIR/client.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" --crypto-suites="$suite" -I -T -- /bin/sh -c "printf cpp-$suite"
+      run_case "js-client/$native-server/ws/suite-$suite" env WEBTTY_RUNTIME_E2E_URL="ws://$ring_addr" WEBTTY_RUNTIME_E2E_KEYRING="$TMP_DIR/client.keys" WEBTTY_RUNTIME_E2E_CLIENT_PUBLIC="$TMP_DIR/client.keys.pub" WEBTTY_RUNTIME_E2E_SERVER_PUBLIC="$TMP_DIR/server.keys.pub" WEBTTY_RUNTIME_E2E_SUITE="$suite" npm --prefix "$JS_ROOT/packages/webtty" run test:runtime
+    done
+  done
+
   cpp_e2e_port=$(reserve_port)
   cpp_e2e_addr="127.0.0.1:$cpp_e2e_port"
   cpp_e2e_identity="$TMP_DIR/cpp-server.identity.json"
@@ -691,7 +711,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-cpp",
         "key_id": identity["encryption_key_id"],
@@ -713,7 +733,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-cpp",
         "key_id": identity["encryption_key_id"],

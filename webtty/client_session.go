@@ -31,6 +31,8 @@ const tunneledWebTransportInitialPacketSize = 1200
 var ErrSessionDisconnected = errors.New("WebTTY reader disconnected before native completion")
 
 type SessionConfig struct {
+	CryptoPolicy           CryptoPolicy
+	Keyrings               *ClientKeyrings
 	URL                    string
 	Transport              WebTTYTransport
 	DialContext            func(context.Context, string, string) (net.Conn, error)
@@ -81,6 +83,7 @@ type clientSessionResult struct {
 }
 
 type ClientSession struct {
+	cryptoSuite        CryptoSuite
 	runtime            *clientRuntime
 	loopCancel         context.CancelFunc
 	doneRead           chan struct{}
@@ -99,6 +102,14 @@ type ClientSession struct {
 	streamEOS          map[ClientSessionStream]bool
 }
 
+// CryptoSuite reports the authenticated suite of an opened endpoint session.
+func (s *ClientSession) CryptoSuite() (CryptoSuite, bool) {
+	if s == nil || s.cryptoSuite.ID == 0 {
+		return CryptoSuite{}, false
+	}
+	return s.cryptoSuite, true
+}
+
 func (cfg *ClientConfig) sessionConfig() *SessionConfig {
 	if cfg == nil {
 		return nil
@@ -114,6 +125,8 @@ func (cfg *ClientConfig) sessionConfig() *SessionConfig {
 		SendHeartbeat:          cfg.SendHeartbeat,
 		Attach:                 cloneAttachConfig(cfg.Attach),
 		Managed:                cloneManagedSessionConfig(cfg.Managed),
+		CryptoPolicy:           cfg.CryptoPolicy.clone(),
+		Keyrings:               cfg.Keyrings.clone(),
 		PayloadCrypto:          clonePayloadCrypto(cfg.PayloadCrypto),
 		EndpointIdentity:       cloneWebTTYEndpointIdentity(cfg.EndpointIdentity),
 		ExpectedServerIdentity: cloneWebTTYEndpointIdentityPublic(cfg.ExpectedServerIdentity),
@@ -152,6 +165,8 @@ func (cfg *SessionConfig) clientConfig() *ClientConfig {
 		SendHeartbeat:          cfg.SendHeartbeat,
 		Attach:                 cloneAttachConfig(cfg.Attach),
 		Managed:                cloneManagedSessionConfig(cfg.Managed),
+		CryptoPolicy:           cfg.CryptoPolicy.clone(),
+		Keyrings:               cfg.Keyrings.clone(),
 		PayloadCrypto:          clonePayloadCrypto(cfg.PayloadCrypto),
 		EndpointIdentity:       cloneWebTTYEndpointIdentity(cfg.EndpointIdentity),
 		ExpectedServerIdentity: cloneWebTTYEndpointIdentityPublic(cfg.ExpectedServerIdentity),
@@ -177,6 +192,9 @@ func (cfg *SessionConfig) clientConfig() *ClientConfig {
 
 func resolveSessionConfig(cfg *SessionConfig) (*SessionConfig, error) {
 	cfg = cloneSessionConfig(cfg)
+	if err := cfg.CryptoPolicy.Validate(); err != nil {
+		return nil, err
+	}
 	if cfg.PayloadCrypto != nil && cfg.PayloadCrypto.SessionKeyGrant != nil && cfg.Attach == nil {
 		if cfg.ExpectedServerIdentity == nil {
 			return nil, fmt.Errorf("WebTTY E2E requires a known server endpoint identity")
@@ -251,8 +269,13 @@ func OpenClientSession(ctx context.Context, cfg *SessionConfig) (*ClientSession,
 		logger:   runtimeCfg.Logger.With("component", "webtty.client"),
 		logProto: stringsEqualFoldTrimmed(rstream.Channel, "dev"),
 	}
-	if endpoint.Transport == WebTTYTransportWebTransport && runtime.cfg.ExpectedServerIdentity != nil {
-		if err := runtime.writeMessage(ctx, &pb.Message{Payload: &pb.Message_ClientHello{ClientHello: &pb.ClientHello{ProtocolVersion: pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1}}}); err != nil {
+	hello, err := runtime.clientHello(endpoint.Transport)
+	if err != nil {
+		runtime.closeConn()
+		return nil, err
+	}
+	if hello != nil {
+		if err := runtime.writeMessage(ctx, &pb.Message{Payload: &pb.Message_ClientHello{ClientHello: hello}}); err != nil {
 			runtime.closeConn()
 			return nil, fmt.Errorf("failed to send WebTTY client hello: %w", err)
 		}
@@ -274,7 +297,7 @@ func OpenClientSession(ctx context.Context, cfg *SessionConfig) (*ClientSession,
 		<-readDone
 	}()
 	var serverHello *pb.ServerHello
-	if runtime.cfg.ExpectedServerIdentity != nil {
+	if runtime.cfg.ExpectedServerIdentity != nil || runtime.offer != nil {
 		event, err := waitForClientEvent(ctx, runtime.cfg.OpenDeadline, readEvents)
 		if err != nil {
 			return nil, err
@@ -287,7 +310,13 @@ func OpenClientSession(ctx context.Context, cfg *SessionConfig) (*ClientSession,
 			return nil, fmt.Errorf("%w: expected WebTTY server hello", errClientUnexpected)
 		}
 		serverHello = msg.GetServerHello()
+		if err := runtime.acceptSelection(serverHello, time.Now()); err != nil {
+			return nil, err
+		}
 		if err := runtime.verifyServerHello(serverHello, endpoint.Transport); err != nil {
+			return nil, err
+		}
+		if err := runtime.prepareGrant(serverHello, time.Now()); err != nil {
 			return nil, err
 		}
 	}
@@ -309,6 +338,9 @@ func OpenClientSession(ctx context.Context, cfg *SessionConfig) (*ClientSession,
 		readDone:   readDone,
 		done:       make(chan struct{}),
 		events:     make(chan ClientSessionEvent, 128),
+	}
+	if serverHello != nil && handshakeMessage.GetOpen().GetClientProof() != nil && handshakeMessage.GetOpen().GetSessionKeyGrant() != nil {
+		session.cryptoSuite, _ = runtime.cfg.CryptoPolicy.checkIdentity(runtime.cfg.ExpectedServerIdentity)
 	}
 	loopErrCh := make(chan error, 1)
 	loopCount := 2
@@ -569,6 +601,8 @@ func cloneSessionConfig(value *SessionConfig) *SessionConfig {
 	cloned := *value
 	cloned.Attach = cloneAttachConfig(value.Attach)
 	cloned.Managed = cloneManagedSessionConfig(value.Managed)
+	cloned.CryptoPolicy = value.CryptoPolicy.clone()
+	cloned.Keyrings = value.Keyrings.clone()
 	cloned.PayloadCrypto = clonePayloadCrypto(value.PayloadCrypto)
 	cloned.EndpointIdentity = cloneWebTTYEndpointIdentity(value.EndpointIdentity)
 	cloned.ExpectedServerIdentity = cloneWebTTYEndpointIdentityPublic(value.ExpectedServerIdentity)
@@ -595,6 +629,8 @@ func cloneClientConfig(value *ClientConfig) *ClientConfig {
 	cloned := *value
 	cloned.Attach = cloneAttachConfig(value.Attach)
 	cloned.Managed = cloneManagedSessionConfig(value.Managed)
+	cloned.CryptoPolicy = value.CryptoPolicy.clone()
+	cloned.Keyrings = value.Keyrings.clone()
 	cloned.PayloadCrypto = clonePayloadCrypto(value.PayloadCrypto)
 	cloned.EndpointIdentity = cloneWebTTYEndpointIdentity(value.EndpointIdentity)
 	cloned.ExpectedServerIdentity = cloneWebTTYEndpointIdentityPublic(value.ExpectedServerIdentity)

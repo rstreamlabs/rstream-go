@@ -55,8 +55,19 @@ type WebTTYEndpointIdentityFile struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 
+// DefaultEndpointSuite is the preference for a new endpoint in this build.
+// Stored identities keep the suites recorded at enrollment.
+func DefaultEndpointSuite() CryptoSuite {
+	if compositeAvailable {
+		suite, _ := lookupCryptoSuite(CryptoSuiteXWingComposite)
+		return suite
+	}
+	suite, _ := lookupCryptoSuite(CryptoSuiteP256P256)
+	return suite
+}
+
 func GenerateWebTTYEndpointIdentity() (*WebTTYEndpointIdentity, error) {
-	return GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
+	return GenerateEndpoint(DefaultEndpointSuite().ID)
 }
 
 // GenerateWebTTYEndpointIdentityForSuite creates an endpoint identity for an
@@ -212,7 +223,7 @@ func LoadWebTTYEndpointIdentityFile(path string) (*WebTTYEndpointIdentity, error
 // LoadOrCreateWebTTYEndpointIdentityFile preserves an existing profile-approved
 // identity or creates one using the current profile's default suite.
 func LoadOrCreateWebTTYEndpointIdentityFile(path string) (*WebTTYEndpointIdentity, error) {
-	return loadOrCreateWebTTYEndpointIdentityFile(path, defaultE2EKeyEnvelopeSuite(), 0, false)
+	return loadOrCreateWebTTYEndpointIdentityFile(path, DefaultEndpointSuite().KeyEnvelope, 0, false)
 }
 
 // LoadOrCreateWebTTYEndpointIdentityFileForSuite creates an identity for the
@@ -268,6 +279,9 @@ func loadOrCreateWebTTYEndpointIdentityFile(path string, suite KeyEnvelopeSuite,
 	}
 	if signature == 0 {
 		signature = SignatureSuiteECDSAP256SHA256
+		if !requireSuite {
+			signature = DefaultEndpointSuite().Signature
+		}
 	}
 	identity, err = generateEndpoint(suite, signature)
 	if err != nil {

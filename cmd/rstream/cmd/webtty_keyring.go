@@ -128,7 +128,7 @@ func newWebTTYKeyringRevision(cmd *cobra.Command, current *webtty.Keyring, now t
 		}
 	}
 	algorithms, _ := cmd.Flags().GetStringSlice("encryption")
-	if len(algorithms) == 0 {
+	if len(algorithms) == 0 && (cmd.Flags().Changed("encryption") || current != nil) {
 		return nil, errors.New("--encryption must specify at least one key algorithm")
 	}
 	for _, algorithm := range algorithms {

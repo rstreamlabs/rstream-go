@@ -84,6 +84,7 @@ type webTTYClientRuntimeE2EContext struct {
 }
 
 type webTTYServerPayloadCryptoConfig struct {
+	Keyring          *webtty.Keyring
 	Resolver         webtty.PayloadCryptoResolver
 	EndpointIdentity *webtty.WebTTYEndpointIdentity
 	HostKeyID        string
@@ -97,6 +98,7 @@ type webTTYKnownServerSource struct {
 }
 
 type webTTYClientCryptoConfig struct {
+	Keyrings               *webtty.ClientKeyrings
 	PayloadCrypto          *webtty.PayloadCrypto
 	payloadConfig          *webtty.E2EPayloadCryptoConfig
 	EndpointIdentity       *webtty.WebTTYEndpointIdentity
@@ -404,9 +406,17 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 	if err != nil {
 		return err
 	}
+	policy, err := webTTYCryptoPolicy(cmd)
+	if err != nil {
+		return err
+	}
 	payloadCryptoConfig, err := webTTYServerPayloadCryptoResolver(cmd, serverEnrollment)
 	if err != nil {
 		return err
+	}
+	protected := payloadCryptoConfig.EndpointIdentity != nil || payloadCryptoConfig.Keyring != nil
+	if !protected && (policy.Suites != nil || policy.Authentication != "" || policy.KeyExchange != "" || cmd.Flags().Changed("authorized-client-keyring")) {
+		return fmt.Errorf("WebTTY cryptographic policy requires end-to-end encryption")
 	}
 	workspaceManagedServer := webTTYServerEnrollmentWorkspaceManaged(serverEnrollment)
 	if workspaceManagedServer && webTTYExplicitAuthorizedClientSourceConfigured(cmd) {
@@ -419,21 +429,21 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 		if err != nil {
 			return err
 		}
-		authorizedClientSigningKeyResolver, err = webTTYAuthorizedClientSigningKeyResolver(cmd, serverEnrollment, payloadCryptoConfig.EndpointIdentity != nil)
+		authorizedClientSigningKeyResolver, err = webTTYAuthorizedClientSigningKeyResolver(cmd, serverEnrollment, protected)
 		if err != nil {
 			return err
 		}
 	}
 	clientProofVerifier := webTTYWorkspaceClientProofVerifier(serverEnrollment)
 	requireClientProof := false
-	if payloadCryptoConfig.EndpointIdentity != nil {
+	if protected {
 		if clientProofVerifier == nil && len(authorizedClientSigningKeys) == 0 && authorizedClientSigningKeyResolver == nil {
 			return fmt.Errorf("WebTTY E2E requires an authorized client source; use rstream webtty authorized-client, --authorized-client-key, or %s", webTTYAuthorizedClientKeysEnv)
 		}
 		requireClientProof = true
 	}
 	fsRoot, _ := cmd.Flags().GetString("fs-root")
-	if strings.TrimSpace(fsRoot) != "" && payloadCryptoConfig.Resolver != nil {
+	if strings.TrimSpace(fsRoot) != "" && protected {
 		return fmt.Errorf("--fs-root cannot be used with WebTTY E2E payload encryption; the filesystem sidecar is a separate WebDAV surface")
 	}
 	hostKeyID := payloadCryptoConfig.HostKeyID
@@ -443,12 +453,14 @@ func runWebTTYServerOnce(ctx context.Context, cmd *cobra.Command, logger *slog.L
 			return err
 		}
 	}
-	requireSessionKeyGrant := payloadCryptoConfig.Resolver != nil
+	requireSessionKeyGrant := protected
 	terminalHandler := webtty.NewWebTTYHandler(&webtty.ServerConfig{
 		SessionCloseDeadline:        &shutdownTimeout,
 		AuthToken:                   authToken,
 		AllowUnauthenticated:        &allowUnauthenticated,
 		AllowedOrigins:              allowedOrigins,
+		CryptoPolicy:                policy,
+		EndpointKeyring:             payloadCryptoConfig.Keyring,
 		PayloadCryptoResolver:       payloadCryptoConfig.Resolver,
 		RequireSessionKeyGrant:      &requireSessionKeyGrant,
 		EndpointIdentity:            payloadCryptoConfig.EndpointIdentity,
@@ -904,6 +916,8 @@ func addWebTTYServerFlags(cmd *cobra.Command) {
 	cmd.Flags().String("tls-key-file", "", "TLS private key file for local plain TLS or WebTransport")
 	cmd.Flags().Bool("e2e", false, "require end-to-end encrypted WebTTY terminal content")
 	cmd.Flags().String("identity", "", "named local WebTTY server identity")
+	addWebTTYCryptoFlags(cmd)
+	cmd.Flags().String("authorized-client-keyring", "", "trusted public WebTTY client keyring")
 	cmd.Flags().String("identity-file", "", "local WebTTY server identity file")
 	cmd.Flags().StringArray("authorized-client-key", nil, "authorized WebTTY client signing key, as signing_key_id:signing_public_key")
 	cmd.Flags().String("authorized-clients-file", "", "authorized WebTTY client keys file")
@@ -949,6 +963,8 @@ func addWebTTYClientFlags(cmd *cobra.Command, outputDefault string) {
 	cmd.Flags().String("exec-path", "", "advertised WebTTY exec path to append to the endpoint URL")
 	cmd.Flags().Bool("e2e", false, "require end-to-end encrypted WebTTY terminal content")
 	cmd.Flags().String("identity", "", "named local WebTTY client identity")
+	addWebTTYCryptoFlags(cmd)
+	cmd.Flags().String("known-server-keyring", "", "trusted public WebTTY server keyring")
 	cmd.Flags().String("identity-file", "", "local WebTTY client identity file")
 	cmd.Flags().String("client-credential-file", "", "local signed workspace WebTTY client credential; requires authenticated E2E")
 	cmd.Flags().String("known-server", "", "local known WebTTY server name")
@@ -1154,7 +1170,7 @@ func webTTYServerE2EActiveFromFlags(cmd *cobra.Command) (bool, error) {
 		return false, err
 	}
 	identityName, _ := cmd.Flags().GetString("identity")
-	return e2eRequested || identityPathExplicit || strings.TrimSpace(identityName) != "" || strings.TrimSpace(os.Getenv(webTTYIdentityEnv)) != "", nil
+	return e2eRequested || cmd.Flags().Changed("keyring") || identityPathExplicit || strings.TrimSpace(identityName) != "" || strings.TrimSpace(os.Getenv(webTTYIdentityEnv)) != "", nil
 }
 
 func readWebTTYAuthToken(cmd *cobra.Command) (*string, error) {
@@ -1180,6 +1196,16 @@ func readWebTTYAuthToken(cmd *cobra.Command) (*string, error) {
 }
 
 func webTTYServerPayloadCryptoResolver(cmd *cobra.Command, enrollment *webTTYServerEnrollmentFile) (webTTYServerPayloadCryptoConfig, error) {
+	if cmd.Flags().Changed("keyring") {
+		if enrollment != nil {
+			return webTTYServerPayloadCryptoConfig{}, fmt.Errorf("an enrolled WebTTY server must use its registered identity")
+		}
+		ring, err := webTTYPrivateRing(cmd)
+		if err != nil {
+			return webTTYServerPayloadCryptoConfig{}, err
+		}
+		return webTTYServerPayloadCryptoConfig{Keyring: ring, HostKeyID: ring.ID()}, nil
+	}
 	e2eRequested, _ := cmd.Flags().GetBool("e2e")
 	identityPath, _, identityPathExplicit, err := webTTYE2EIdentityFilePath(cmd, enrollment)
 	if err != nil {
@@ -1349,6 +1375,9 @@ func webTTYAuthorizedClientSigningKeys(cmd *cobra.Command) (map[string][]byte, e
 }
 
 func webTTYExplicitAuthorizedClientSourceConfigured(cmd *cobra.Command) bool {
+	if cmd.Flags().Changed("authorized-client-keyring") {
+		return true
+	}
 	values, _ := cmd.Flags().GetStringArray("authorized-client-key")
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
@@ -1370,6 +1399,16 @@ func webTTYAuthorizedClientSigningKeyResolver(cmd *cobra.Command, enrollment *we
 	}
 	if webTTYServerEnrollmentWorkspaceManaged(enrollment) {
 		return nil, nil
+	}
+	if cmd.Flags().Changed("authorized-client-keyring") {
+		if cmd.Flags().Changed("authorized-clients-file") || cmd.Flags().Changed("authorized-client-key") || os.Getenv(webTTYAuthorizedClientKeysEnv) != "" {
+			return nil, fmt.Errorf("--authorized-client-keyring cannot be combined with another authorization source")
+		}
+		ring, err := webTTYPublicRing(cmd, "authorized-client-keyring")
+		if err != nil {
+			return nil, err
+		}
+		return webTTYRingAuthorizer(ring), nil
 	}
 	path, err := webTTYAuthorizedClientsPathFromFlags(cmd, enrollment)
 	if err != nil {
@@ -1461,6 +1500,12 @@ func webTTYClientCryptoWithRuntimeAndScope(ctx context.Context, cmd *cobra.Comma
 	sources, serverKeysConfigured, err := webTTYKnownServerSourcesFromFlags(cmd)
 	if err != nil {
 		return webTTYClientCryptoConfig{}, err
+	}
+	if cmd.Flags().Changed("keyring") || cmd.Flags().Changed("known-server-keyring") {
+		if serverKeysConfigured || runtimeE2E != nil || cmd.Flags().Changed("client-credential-file") {
+			return webTTYClientCryptoConfig{}, fmt.Errorf("WebTTY keyrings cannot override a managed credential or another server identity")
+		}
+		return webTTYClientRings(cmd, scope)
 	}
 	cryptoConfig, err := webTTYClientCryptoFromSources(ctx, e2eRequested, sources, serverKeysConfigured, runtimeE2E, scope)
 	if err != nil {
@@ -2373,10 +2418,10 @@ func applyWebTTYRuntimeSecurityLabels(labels map[string]string, cryptoConfig web
 	if labels == nil {
 		return
 	}
-	if cryptoConfig.EndpointIdentity != nil && strings.TrimSpace(hostKeyID) != "" {
+	if (cryptoConfig.EndpointIdentity != nil || cryptoConfig.Keyring != nil) && strings.TrimSpace(hostKeyID) != "" {
 		labels[webtty.WebTTYHostKeyIDLabelKey] = hostKeyID
 	}
-	if cryptoConfig.EndpointIdentity != nil {
+	if cryptoConfig.EndpointIdentity != nil || cryptoConfig.Keyring != nil {
 		labels[webtty.WebTTYE2ELabelKey] = webtty.WebTTYE2ERequired
 	} else {
 		labels[webtty.WebTTYE2ELabelKey] = webtty.WebTTYE2EDisabled
@@ -2393,7 +2438,7 @@ func applyWebTTYRuntimeSecurityLabels(labels map[string]string, cryptoConfig web
 		labels[webtty.WebTTYEncryptionPolicyLabelKey] = strings.TrimSpace(enrollment.EncryptionPolicy)
 		return
 	}
-	if cryptoConfig.EndpointIdentity != nil {
+	if cryptoConfig.EndpointIdentity != nil || cryptoConfig.Keyring != nil {
 		labels[webtty.WebTTYEncryptionPolicyLabelKey] = webTTYServerEncryptionPolicyExplicitKey
 		return
 	}
@@ -3118,6 +3163,11 @@ func runWebTTYClientWithOptions(cmd *cobra.Command, urlOverride string, args []s
 	if err != nil {
 		return err
 	}
+	clientCfg.CryptoPolicy, err = webTTYCryptoPolicy(cmd)
+	if err != nil {
+		return err
+	}
+	clientCfg.Keyrings = cryptoConfig.Keyrings
 	clientCfg.PayloadCrypto = cryptoConfig.PayloadCrypto
 	clientCfg.ExpectedServerIdentity = cryptoConfig.ExpectedServerIdentity
 	clientCfg.ClientCredential = append([]byte(nil), cryptoConfig.ClientCredential...)
@@ -3192,6 +3242,8 @@ func webTTYSessionConfigFromClientConfig(cfg *webtty.ClientConfig) *webtty.Sessi
 		SendHeartbeat:          cfg.SendHeartbeat,
 		Attach:                 cfg.Attach,
 		Managed:                cfg.Managed,
+		Keyrings:               cfg.Keyrings,
+		CryptoPolicy:           cfg.CryptoPolicy,
 		PayloadCrypto:          cfg.PayloadCrypto,
 		EndpointIdentity:       cfg.EndpointIdentity,
 		ExpectedServerIdentity: cfg.ExpectedServerIdentity,

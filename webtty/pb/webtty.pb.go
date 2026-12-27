@@ -198,6 +198,7 @@ type ProtocolVersion int32
 const (
 	ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED ProtocolVersion = 0
 	ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1    ProtocolVersion = 1
+	ProtocolVersion_PROTOCOL_VERSION_WEBTTY_2    ProtocolVersion = 2
 )
 
 // Enum value maps for ProtocolVersion.
@@ -205,10 +206,12 @@ var (
 	ProtocolVersion_name = map[int32]string{
 		0: "PROTOCOL_VERSION_UNSPECIFIED",
 		1: "PROTOCOL_VERSION_WEBTTY_1",
+		2: "PROTOCOL_VERSION_WEBTTY_2",
 	}
 	ProtocolVersion_value = map[string]int32{
 		"PROTOCOL_VERSION_UNSPECIFIED": 0,
 		"PROTOCOL_VERSION_WEBTTY_1":    1,
+		"PROTOCOL_VERSION_WEBTTY_2":    2,
 	}
 )
 
@@ -669,7 +672,7 @@ func (x Data_Type) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Data_Type.Descriptor instead.
 func (Data_Type) EnumDescriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{22, 0}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{24, 0}
 }
 
 type Options struct {
@@ -1218,6 +1221,7 @@ type ServerHello struct {
 	ServerId          *wrapperspb.StringValue `protobuf:"bytes,10,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	SessionId         string                  `protobuf:"bytes,11,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	ServerProof       *ServerProof            `protobuf:"bytes,12,opt,name=server_proof,json=serverProof,proto3" json:"server_proof,omitempty"`
+	Selection         *CryptoSelection        `protobuf:"bytes,13,opt,name=selection,proto3" json:"selection,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1336,11 +1340,18 @@ func (x *ServerHello) GetServerProof() *ServerProof {
 	return nil
 }
 
-// ClientHello lets transports that require client-originated stream activity
-// ask the server to send ServerHello before Open.
+func (x *ServerHello) GetSelection() *CryptoSelection {
+	if x != nil {
+		return x.Selection
+	}
+	return nil
+}
+
+// ClientHello starts a negotiated session or requests a legacy WebTransport greeting.
 type ClientHello struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersion ProtocolVersion        `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3,enum=ProtocolVersion" json:"protocol_version,omitempty"`
+	Offer           *CryptoOffer           `protobuf:"bytes,2,opt,name=offer,proto3" json:"offer,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1382,6 +1393,152 @@ func (x *ClientHello) GetProtocolVersion() ProtocolVersion {
 	return ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED
 }
 
+func (x *ClientHello) GetOffer() *CryptoOffer {
+	if x != nil {
+		return x.Offer
+	}
+	return nil
+}
+
+// Each suite ID is one complete combination of envelope, signature and payload.
+// The list is already restricted by local policy, recipients and provisioned keys.
+type CryptoOffer struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Versions       []uint32               `protobuf:"varint,1,rep,packed,name=versions,proto3" json:"versions,omitempty"`
+	Suites         []uint32               `protobuf:"varint,2,rep,packed,name=suites,proto3" json:"suites,omitempty"`
+	KeyExchange    string                 `protobuf:"bytes,3,opt,name=key_exchange,json=keyExchange,proto3" json:"key_exchange,omitempty"`
+	Authentication string                 `protobuf:"bytes,4,opt,name=authentication,proto3" json:"authentication,omitempty"`
+	Challenge      []byte                 `protobuf:"bytes,5,opt,name=challenge,proto3" json:"challenge,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CryptoOffer) Reset() {
+	*x = CryptoOffer{}
+	mi := &file_pb_webtty_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CryptoOffer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CryptoOffer) ProtoMessage() {}
+
+func (x *CryptoOffer) ProtoReflect() protoreflect.Message {
+	mi := &file_pb_webtty_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CryptoOffer.ProtoReflect.Descriptor instead.
+func (*CryptoOffer) Descriptor() ([]byte, []int) {
+	return file_pb_webtty_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CryptoOffer) GetVersions() []uint32 {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+func (x *CryptoOffer) GetSuites() []uint32 {
+	if x != nil {
+		return x.Suites
+	}
+	return nil
+}
+
+func (x *CryptoOffer) GetKeyExchange() string {
+	if x != nil {
+		return x.KeyExchange
+	}
+	return ""
+}
+
+func (x *CryptoOffer) GetAuthentication() string {
+	if x != nil {
+		return x.Authentication
+	}
+	return ""
+}
+
+func (x *CryptoOffer) GetChallenge() []byte {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
+}
+
+// Both peers sign the complete negotiation in their respective proofs.
+type CryptoSelection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Client        *CryptoOffer           `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	Server        *CryptoOffer           `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	Suite         uint32                 `protobuf:"varint,3,opt,name=suite,proto3" json:"suite,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CryptoSelection) Reset() {
+	*x = CryptoSelection{}
+	mi := &file_pb_webtty_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CryptoSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CryptoSelection) ProtoMessage() {}
+
+func (x *CryptoSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_pb_webtty_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CryptoSelection.ProtoReflect.Descriptor instead.
+func (*CryptoSelection) Descriptor() ([]byte, []int) {
+	return file_pb_webtty_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CryptoSelection) GetClient() *CryptoOffer {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *CryptoSelection) GetServer() *CryptoOffer {
+	if x != nil {
+		return x.Server
+	}
+	return nil
+}
+
+func (x *CryptoSelection) GetSuite() uint32 {
+	if x != nil {
+		return x.Suite
+	}
+	return 0
+}
+
 // SessionKeyGrant carries session-level encrypted grants. It intentionally has
 // no payload nonce; per-message nonces live in PayloadCrypto.
 type SessionKeyGrant struct {
@@ -1397,7 +1554,7 @@ type SessionKeyGrant struct {
 
 func (x *SessionKeyGrant) Reset() {
 	*x = SessionKeyGrant{}
-	mi := &file_pb_webtty_proto_msgTypes[10]
+	mi := &file_pb_webtty_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1409,7 +1566,7 @@ func (x *SessionKeyGrant) String() string {
 func (*SessionKeyGrant) ProtoMessage() {}
 
 func (x *SessionKeyGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[10]
+	mi := &file_pb_webtty_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1422,7 +1579,7 @@ func (x *SessionKeyGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionKeyGrant.ProtoReflect.Descriptor instead.
 func (*SessionKeyGrant) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{10}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SessionKeyGrant) GetPayloadSuite() PayloadCipherSuite {
@@ -1474,7 +1631,7 @@ type PayloadCrypto struct {
 
 func (x *PayloadCrypto) Reset() {
 	*x = PayloadCrypto{}
-	mi := &file_pb_webtty_proto_msgTypes[11]
+	mi := &file_pb_webtty_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1486,7 +1643,7 @@ func (x *PayloadCrypto) String() string {
 func (*PayloadCrypto) ProtoMessage() {}
 
 func (x *PayloadCrypto) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[11]
+	mi := &file_pb_webtty_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1499,7 +1656,7 @@ func (x *PayloadCrypto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PayloadCrypto.ProtoReflect.Descriptor instead.
 func (*PayloadCrypto) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{11}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PayloadCrypto) GetPayloadSuite() PayloadCipherSuite {
@@ -1552,7 +1709,7 @@ type ClientProof struct {
 
 func (x *ClientProof) Reset() {
 	*x = ClientProof{}
-	mi := &file_pb_webtty_proto_msgTypes[12]
+	mi := &file_pb_webtty_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1564,7 +1721,7 @@ func (x *ClientProof) String() string {
 func (*ClientProof) ProtoMessage() {}
 
 func (x *ClientProof) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[12]
+	mi := &file_pb_webtty_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1577,7 +1734,7 @@ func (x *ClientProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientProof.ProtoReflect.Descriptor instead.
 func (*ClientProof) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{12}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ClientProof) GetPrincipalId() *wrapperspb.StringValue {
@@ -1667,7 +1824,7 @@ type ProtocolError struct {
 
 func (x *ProtocolError) Reset() {
 	*x = ProtocolError{}
-	mi := &file_pb_webtty_proto_msgTypes[13]
+	mi := &file_pb_webtty_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1679,7 +1836,7 @@ func (x *ProtocolError) String() string {
 func (*ProtocolError) ProtoMessage() {}
 
 func (x *ProtocolError) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[13]
+	mi := &file_pb_webtty_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1692,7 +1849,7 @@ func (x *ProtocolError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolError.ProtoReflect.Descriptor instead.
 func (*ProtocolError) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{13}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ProtocolError) GetCode() ProtocolErrorCode {
@@ -1721,7 +1878,7 @@ type Open struct {
 
 func (x *Open) Reset() {
 	*x = Open{}
-	mi := &file_pb_webtty_proto_msgTypes[14]
+	mi := &file_pb_webtty_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1733,7 +1890,7 @@ func (x *Open) String() string {
 func (*Open) ProtoMessage() {}
 
 func (x *Open) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[14]
+	mi := &file_pb_webtty_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1746,7 +1903,7 @@ func (x *Open) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Open.ProtoReflect.Descriptor instead.
 func (*Open) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{14}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Open) GetConfig() *Config {
@@ -1797,7 +1954,7 @@ type Attach struct {
 
 func (x *Attach) Reset() {
 	*x = Attach{}
-	mi := &file_pb_webtty_proto_msgTypes[15]
+	mi := &file_pb_webtty_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1809,7 +1966,7 @@ func (x *Attach) String() string {
 func (*Attach) ProtoMessage() {}
 
 func (x *Attach) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[15]
+	mi := &file_pb_webtty_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1822,7 +1979,7 @@ func (x *Attach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attach.ProtoReflect.Descriptor instead.
 func (*Attach) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{15}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Attach) GetSessionId() string {
@@ -1900,7 +2057,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_pb_webtty_proto_msgTypes[16]
+	mi := &file_pb_webtty_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1912,7 +2069,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[16]
+	mi := &file_pb_webtty_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1925,7 +2082,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{16}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Ack) GetCapabilities() []SessionCapability {
@@ -1952,7 +2109,7 @@ type Terminate struct {
 
 func (x *Terminate) Reset() {
 	*x = Terminate{}
-	mi := &file_pb_webtty_proto_msgTypes[17]
+	mi := &file_pb_webtty_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1964,7 +2121,7 @@ func (x *Terminate) String() string {
 func (*Terminate) ProtoMessage() {}
 
 func (x *Terminate) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[17]
+	mi := &file_pb_webtty_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1977,7 +2134,7 @@ func (x *Terminate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Terminate.ProtoReflect.Descriptor instead.
 func (*Terminate) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{17}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{19}
 }
 
 type Error struct {
@@ -1989,7 +2146,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_pb_webtty_proto_msgTypes[18]
+	mi := &file_pb_webtty_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2001,7 +2158,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[18]
+	mi := &file_pb_webtty_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2014,7 +2171,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{18}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Error) GetMsg() string {
@@ -2033,7 +2190,7 @@ type Close struct {
 
 func (x *Close) Reset() {
 	*x = Close{}
-	mi := &file_pb_webtty_proto_msgTypes[19]
+	mi := &file_pb_webtty_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2045,7 +2202,7 @@ func (x *Close) String() string {
 func (*Close) ProtoMessage() {}
 
 func (x *Close) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[19]
+	mi := &file_pb_webtty_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2058,7 +2215,7 @@ func (x *Close) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Close.ProtoReflect.Descriptor instead.
 func (*Close) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{19}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Close) GetReturnCode() int32 {
@@ -2076,7 +2233,7 @@ type EndOfStream struct {
 
 func (x *EndOfStream) Reset() {
 	*x = EndOfStream{}
-	mi := &file_pb_webtty_proto_msgTypes[20]
+	mi := &file_pb_webtty_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2088,7 +2245,7 @@ func (x *EndOfStream) String() string {
 func (*EndOfStream) ProtoMessage() {}
 
 func (x *EndOfStream) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[20]
+	mi := &file_pb_webtty_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2101,7 +2258,7 @@ func (x *EndOfStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndOfStream.ProtoReflect.Descriptor instead.
 func (*EndOfStream) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{20}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{22}
 }
 
 type EncryptedPayload struct {
@@ -2115,7 +2272,7 @@ type EncryptedPayload struct {
 
 func (x *EncryptedPayload) Reset() {
 	*x = EncryptedPayload{}
-	mi := &file_pb_webtty_proto_msgTypes[21]
+	mi := &file_pb_webtty_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2127,7 +2284,7 @@ func (x *EncryptedPayload) String() string {
 func (*EncryptedPayload) ProtoMessage() {}
 
 func (x *EncryptedPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[21]
+	mi := &file_pb_webtty_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2140,7 +2297,7 @@ func (x *EncryptedPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncryptedPayload.ProtoReflect.Descriptor instead.
 func (*EncryptedPayload) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{21}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EncryptedPayload) GetCiphertext() []byte {
@@ -2179,7 +2336,7 @@ type Data struct {
 
 func (x *Data) Reset() {
 	*x = Data{}
-	mi := &file_pb_webtty_proto_msgTypes[22]
+	mi := &file_pb_webtty_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +2348,7 @@ func (x *Data) String() string {
 func (*Data) ProtoMessage() {}
 
 func (x *Data) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[22]
+	mi := &file_pb_webtty_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +2361,7 @@ func (x *Data) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Data.ProtoReflect.Descriptor instead.
 func (*Data) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{22}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Data) GetType() Data_Type {
@@ -2282,7 +2439,7 @@ type TerminalSize struct {
 
 func (x *TerminalSize) Reset() {
 	*x = TerminalSize{}
-	mi := &file_pb_webtty_proto_msgTypes[23]
+	mi := &file_pb_webtty_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2294,7 +2451,7 @@ func (x *TerminalSize) String() string {
 func (*TerminalSize) ProtoMessage() {}
 
 func (x *TerminalSize) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[23]
+	mi := &file_pb_webtty_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2307,7 +2464,7 @@ func (x *TerminalSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalSize.ProtoReflect.Descriptor instead.
 func (*TerminalSize) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{23}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TerminalSize) GetRow() uint32 {
@@ -2350,7 +2507,7 @@ type Parameter struct {
 
 func (x *Parameter) Reset() {
 	*x = Parameter{}
-	mi := &file_pb_webtty_proto_msgTypes[24]
+	mi := &file_pb_webtty_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2362,7 +2519,7 @@ func (x *Parameter) String() string {
 func (*Parameter) ProtoMessage() {}
 
 func (x *Parameter) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[24]
+	mi := &file_pb_webtty_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2375,7 +2532,7 @@ func (x *Parameter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Parameter.ProtoReflect.Descriptor instead.
 func (*Parameter) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{24}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Parameter) GetParameter() isParameter_Parameter {
@@ -2412,7 +2569,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_pb_webtty_proto_msgTypes[25]
+	mi := &file_pb_webtty_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2424,7 +2581,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[25]
+	mi := &file_pb_webtty_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2437,7 +2594,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{25}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{27}
 }
 
 type Message struct {
@@ -2463,7 +2620,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_pb_webtty_proto_msgTypes[26]
+	mi := &file_pb_webtty_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +2632,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_pb_webtty_proto_msgTypes[26]
+	mi := &file_pb_webtty_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +2645,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_pb_webtty_proto_rawDescGZIP(), []int{26}
+	return file_pb_webtty_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Message) GetPayload() isMessage_Payload {
@@ -2722,7 +2879,7 @@ const file_pb_webtty_proto_rawDesc = "" +
 	"\x0fsignature_suite\x18\x01 \x01(\x0e2\x0f.SignatureSuiteR\x0esignatureSuite\x12$\n" +
 	"\x0esigning_key_id\x18\x02 \x01(\fR\fsigningKeyId\x12'\n" +
 	"\x0ftranscript_hash\x18\x03 \x01(\fR\x0etranscriptHash\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xac\x05\n" +
+	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xdc\x05\n" +
 	"\vServerHello\x12;\n" +
 	"\x10protocol_version\x18\x01 \x01(\x0e2\x10.ProtocolVersionR\x0fprotocolVersion\x12#\n" +
 	"\rsession_nonce\x18\x02 \x01(\fR\fsessionNonce\x12:\n" +
@@ -2738,9 +2895,21 @@ const file_pb_webtty_proto_rawDesc = "" +
 	" \x01(\v2\x1c.google.protobuf.StringValueR\bserverId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\v \x01(\tR\tsessionId\x12/\n" +
-	"\fserver_proof\x18\f \x01(\v2\f.ServerProofR\vserverProof\"J\n" +
+	"\fserver_proof\x18\f \x01(\v2\f.ServerProofR\vserverProof\x12.\n" +
+	"\tselection\x18\r \x01(\v2\x10.CryptoSelectionR\tselection\"n\n" +
 	"\vClientHello\x12;\n" +
-	"\x10protocol_version\x18\x01 \x01(\x0e2\x10.ProtocolVersionR\x0fprotocolVersion\"\x86\x02\n" +
+	"\x10protocol_version\x18\x01 \x01(\x0e2\x10.ProtocolVersionR\x0fprotocolVersion\x12\"\n" +
+	"\x05offer\x18\x02 \x01(\v2\f.CryptoOfferR\x05offer\"\xaa\x01\n" +
+	"\vCryptoOffer\x12\x1a\n" +
+	"\bversions\x18\x01 \x03(\rR\bversions\x12\x16\n" +
+	"\x06suites\x18\x02 \x03(\rR\x06suites\x12!\n" +
+	"\fkey_exchange\x18\x03 \x01(\tR\vkeyExchange\x12&\n" +
+	"\x0eauthentication\x18\x04 \x01(\tR\x0eauthentication\x12\x1c\n" +
+	"\tchallenge\x18\x05 \x01(\fR\tchallenge\"s\n" +
+	"\x0fCryptoSelection\x12$\n" +
+	"\x06client\x18\x01 \x01(\v2\f.CryptoOfferR\x06client\x12$\n" +
+	"\x06server\x18\x02 \x01(\v2\f.CryptoOfferR\x06server\x12\x14\n" +
+	"\x05suite\x18\x03 \x01(\rR\x05suite\"\x86\x02\n" +
 	"\x0fSessionKeyGrant\x128\n" +
 	"\rpayload_suite\x18\x01 \x01(\x0e2\x13.PayloadCipherSuiteR\fpayloadSuite\x12$\n" +
 	"\x0epayload_key_id\x18\x02 \x01(\fR\fpayloadKeyId\x121\n" +
@@ -2860,10 +3029,11 @@ const file_pb_webtty_proto_rawDesc = "" +
 	"6KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM\x10\x01\x12@\n" +
 	"<KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305\x10\x02\x12@\n" +
 	"<KEY_ENVELOPE_SUITE_P256_HKDF_SHA256_AES_256_GCM_RANDOM_NONCE\x10\x03\x129\n" +
-	"5KEY_ENVELOPE_SUITE_HPKE_XWING_HKDF_SHA256_AES_256_GCM\x10\x04*R\n" +
+	"5KEY_ENVELOPE_SUITE_HPKE_XWING_HKDF_SHA256_AES_256_GCM\x10\x04*q\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x1d\n" +
-	"\x19PROTOCOL_VERSION_WEBTTY_1\x10\x01*\x87\x01\n" +
+	"\x19PROTOCOL_VERSION_WEBTTY_1\x10\x01\x12\x1d\n" +
+	"\x19PROTOCOL_VERSION_WEBTTY_2\x10\x02*\x87\x01\n" +
 	"\x0eSignatureSuite\x12\x1f\n" +
 	"\x1bSIGNATURE_SUITE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!SIGNATURE_SUITE_ECDSA_P256_SHA256\x10\x01\x12-\n" +
@@ -2921,7 +3091,7 @@ func file_pb_webtty_proto_rawDescGZIP() []byte {
 }
 
 var file_pb_webtty_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_pb_webtty_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_pb_webtty_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_pb_webtty_proto_goTypes = []any{
 	(OpenCapability)(0),            // 0: OpenCapability
 	(PayloadCipherSuite)(0),        // 1: PayloadCipherSuite
@@ -2945,25 +3115,27 @@ var file_pb_webtty_proto_goTypes = []any{
 	(*ServerProof)(nil),            // 19: ServerProof
 	(*ServerHello)(nil),            // 20: ServerHello
 	(*ClientHello)(nil),            // 21: ClientHello
-	(*SessionKeyGrant)(nil),        // 22: SessionKeyGrant
-	(*PayloadCrypto)(nil),          // 23: PayloadCrypto
-	(*ClientProof)(nil),            // 24: ClientProof
-	(*ProtocolError)(nil),          // 25: ProtocolError
-	(*Open)(nil),                   // 26: Open
-	(*Attach)(nil),                 // 27: Attach
-	(*Ack)(nil),                    // 28: Ack
-	(*Terminate)(nil),              // 29: Terminate
-	(*Error)(nil),                  // 30: Error
-	(*Close)(nil),                  // 31: Close
-	(*EndOfStream)(nil),            // 32: EndOfStream
-	(*EncryptedPayload)(nil),       // 33: EncryptedPayload
-	(*Data)(nil),                   // 34: Data
-	(*TerminalSize)(nil),           // 35: TerminalSize
-	(*Parameter)(nil),              // 36: Parameter
-	(*Heartbeat)(nil),              // 37: Heartbeat
-	(*Message)(nil),                // 38: Message
-	(*wrapperspb.StringValue)(nil), // 39: google.protobuf.StringValue
-	(*wrapperspb.BytesValue)(nil),  // 40: google.protobuf.BytesValue
+	(*CryptoOffer)(nil),            // 22: CryptoOffer
+	(*CryptoSelection)(nil),        // 23: CryptoSelection
+	(*SessionKeyGrant)(nil),        // 24: SessionKeyGrant
+	(*PayloadCrypto)(nil),          // 25: PayloadCrypto
+	(*ClientProof)(nil),            // 26: ClientProof
+	(*ProtocolError)(nil),          // 27: ProtocolError
+	(*Open)(nil),                   // 28: Open
+	(*Attach)(nil),                 // 29: Attach
+	(*Ack)(nil),                    // 30: Ack
+	(*Terminate)(nil),              // 31: Terminate
+	(*Error)(nil),                  // 32: Error
+	(*Close)(nil),                  // 33: Close
+	(*EndOfStream)(nil),            // 34: EndOfStream
+	(*EncryptedPayload)(nil),       // 35: EncryptedPayload
+	(*Data)(nil),                   // 36: Data
+	(*TerminalSize)(nil),           // 37: TerminalSize
+	(*Parameter)(nil),              // 38: Parameter
+	(*Heartbeat)(nil),              // 39: Heartbeat
+	(*Message)(nil),                // 40: Message
+	(*wrapperspb.StringValue)(nil), // 41: google.protobuf.StringValue
+	(*wrapperspb.BytesValue)(nil),  // 42: google.protobuf.BytesValue
 }
 var file_pb_webtty_proto_depIdxs = []int32{
 	12, // 0: Config.options:type_name -> Options
@@ -2979,54 +3151,58 @@ var file_pb_webtty_proto_depIdxs = []int32{
 	2,  // 10: ServerHello.key_envelope_suites:type_name -> KeyEnvelopeSuite
 	4,  // 11: ServerHello.signature_suites:type_name -> SignatureSuite
 	5,  // 12: ServerHello.auth_requirement:type_name -> AuthRequirement
-	39, // 13: ServerHello.workspace_id:type_name -> google.protobuf.StringValue
-	39, // 14: ServerHello.project_id:type_name -> google.protobuf.StringValue
-	39, // 15: ServerHello.server_id:type_name -> google.protobuf.StringValue
+	41, // 13: ServerHello.workspace_id:type_name -> google.protobuf.StringValue
+	41, // 14: ServerHello.project_id:type_name -> google.protobuf.StringValue
+	41, // 15: ServerHello.server_id:type_name -> google.protobuf.StringValue
 	19, // 16: ServerHello.server_proof:type_name -> ServerProof
-	3,  // 17: ClientHello.protocol_version:type_name -> ProtocolVersion
-	1,  // 18: SessionKeyGrant.payload_suite:type_name -> PayloadCipherSuite
-	17, // 19: SessionKeyGrant.key_envelopes:type_name -> KeyEnvelope
-	2,  // 20: SessionKeyGrant.key_envelope_suite:type_name -> KeyEnvelopeSuite
-	1,  // 21: PayloadCrypto.payload_suite:type_name -> PayloadCipherSuite
-	39, // 22: ClientProof.principal_id:type_name -> google.protobuf.StringValue
-	4,  // 23: ClientProof.signature_suite:type_name -> SignatureSuite
-	39, // 24: ClientProof.device_id:type_name -> google.protobuf.StringValue
-	39, // 25: ClientProof.browser_id:type_name -> google.protobuf.StringValue
-	40, // 26: ClientProof.credential:type_name -> google.protobuf.BytesValue
-	6,  // 27: ProtocolError.code:type_name -> ProtocolErrorCode
-	16, // 28: Open.config:type_name -> Config
-	0,  // 29: Open.capabilities:type_name -> OpenCapability
-	22, // 30: Open.session_key_grant:type_name -> SessionKeyGrant
-	24, // 31: Open.client_proof:type_name -> ClientProof
-	7,  // 32: Attach.requested_role:type_name -> AttachRole
-	8,  // 33: Attach.transport:type_name -> AttachTransport
-	9,  // 34: Attach.capabilities:type_name -> AttachCapability
-	39, // 35: Attach.device_id:type_name -> google.protobuf.StringValue
-	39, // 36: Attach.browser_id:type_name -> google.protobuf.StringValue
-	24, // 37: Attach.client_proof:type_name -> ClientProof
-	10, // 38: Ack.capabilities:type_name -> SessionCapability
-	23, // 39: EncryptedPayload.payload_crypto:type_name -> PayloadCrypto
-	11, // 40: Data.type:type_name -> Data.Type
-	32, // 41: Data.eos:type_name -> EndOfStream
-	33, // 42: Data.encrypted_data:type_name -> EncryptedPayload
-	35, // 43: Parameter.terminal_size:type_name -> TerminalSize
-	26, // 44: Message.open:type_name -> Open
-	28, // 45: Message.ack:type_name -> Ack
-	30, // 46: Message.error:type_name -> Error
-	31, // 47: Message.close:type_name -> Close
-	34, // 48: Message.data:type_name -> Data
-	36, // 49: Message.parameter:type_name -> Parameter
-	37, // 50: Message.heartbeat:type_name -> Heartbeat
-	27, // 51: Message.attach:type_name -> Attach
-	20, // 52: Message.server_hello:type_name -> ServerHello
-	25, // 53: Message.protocol_error:type_name -> ProtocolError
-	21, // 54: Message.client_hello:type_name -> ClientHello
-	29, // 55: Message.terminate:type_name -> Terminate
-	56, // [56:56] is the sub-list for method output_type
-	56, // [56:56] is the sub-list for method input_type
-	56, // [56:56] is the sub-list for extension type_name
-	56, // [56:56] is the sub-list for extension extendee
-	0,  // [0:56] is the sub-list for field type_name
+	23, // 17: ServerHello.selection:type_name -> CryptoSelection
+	3,  // 18: ClientHello.protocol_version:type_name -> ProtocolVersion
+	22, // 19: ClientHello.offer:type_name -> CryptoOffer
+	22, // 20: CryptoSelection.client:type_name -> CryptoOffer
+	22, // 21: CryptoSelection.server:type_name -> CryptoOffer
+	1,  // 22: SessionKeyGrant.payload_suite:type_name -> PayloadCipherSuite
+	17, // 23: SessionKeyGrant.key_envelopes:type_name -> KeyEnvelope
+	2,  // 24: SessionKeyGrant.key_envelope_suite:type_name -> KeyEnvelopeSuite
+	1,  // 25: PayloadCrypto.payload_suite:type_name -> PayloadCipherSuite
+	41, // 26: ClientProof.principal_id:type_name -> google.protobuf.StringValue
+	4,  // 27: ClientProof.signature_suite:type_name -> SignatureSuite
+	41, // 28: ClientProof.device_id:type_name -> google.protobuf.StringValue
+	41, // 29: ClientProof.browser_id:type_name -> google.protobuf.StringValue
+	42, // 30: ClientProof.credential:type_name -> google.protobuf.BytesValue
+	6,  // 31: ProtocolError.code:type_name -> ProtocolErrorCode
+	16, // 32: Open.config:type_name -> Config
+	0,  // 33: Open.capabilities:type_name -> OpenCapability
+	24, // 34: Open.session_key_grant:type_name -> SessionKeyGrant
+	26, // 35: Open.client_proof:type_name -> ClientProof
+	7,  // 36: Attach.requested_role:type_name -> AttachRole
+	8,  // 37: Attach.transport:type_name -> AttachTransport
+	9,  // 38: Attach.capabilities:type_name -> AttachCapability
+	41, // 39: Attach.device_id:type_name -> google.protobuf.StringValue
+	41, // 40: Attach.browser_id:type_name -> google.protobuf.StringValue
+	26, // 41: Attach.client_proof:type_name -> ClientProof
+	10, // 42: Ack.capabilities:type_name -> SessionCapability
+	25, // 43: EncryptedPayload.payload_crypto:type_name -> PayloadCrypto
+	11, // 44: Data.type:type_name -> Data.Type
+	34, // 45: Data.eos:type_name -> EndOfStream
+	35, // 46: Data.encrypted_data:type_name -> EncryptedPayload
+	37, // 47: Parameter.terminal_size:type_name -> TerminalSize
+	28, // 48: Message.open:type_name -> Open
+	30, // 49: Message.ack:type_name -> Ack
+	32, // 50: Message.error:type_name -> Error
+	33, // 51: Message.close:type_name -> Close
+	36, // 52: Message.data:type_name -> Data
+	38, // 53: Message.parameter:type_name -> Parameter
+	39, // 54: Message.heartbeat:type_name -> Heartbeat
+	29, // 55: Message.attach:type_name -> Attach
+	20, // 56: Message.server_hello:type_name -> ServerHello
+	27, // 57: Message.protocol_error:type_name -> ProtocolError
+	21, // 58: Message.client_hello:type_name -> ClientHello
+	31, // 59: Message.terminate:type_name -> Terminate
+	60, // [60:60] is the sub-list for method output_type
+	60, // [60:60] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_pb_webtty_proto_init() }
@@ -3038,15 +3214,15 @@ func file_pb_webtty_proto_init() {
 		(*Username_Name)(nil),
 		(*Username_Id)(nil),
 	}
-	file_pb_webtty_proto_msgTypes[22].OneofWrappers = []any{
+	file_pb_webtty_proto_msgTypes[24].OneofWrappers = []any{
 		(*Data_Data)(nil),
 		(*Data_Eos)(nil),
 		(*Data_EncryptedData)(nil),
 	}
-	file_pb_webtty_proto_msgTypes[24].OneofWrappers = []any{
+	file_pb_webtty_proto_msgTypes[26].OneofWrappers = []any{
 		(*Parameter_TerminalSize)(nil),
 	}
-	file_pb_webtty_proto_msgTypes[26].OneofWrappers = []any{
+	file_pb_webtty_proto_msgTypes[28].OneofWrappers = []any{
 		(*Message_Open)(nil),
 		(*Message_Ack)(nil),
 		(*Message_Error)(nil),
@@ -3066,7 +3242,7 @@ func file_pb_webtty_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pb_webtty_proto_rawDesc), len(file_pb_webtty_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   27,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
