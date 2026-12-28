@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.43.0](https://github.com/rstreamlabs/rstream-go/compare/v1.42.0...v1.43.0) (2026-12-28)
+
+### WebTTY key exchange and authentication
+
+* New WebTTY identities in standard builds use X-Wing to protect the session key. Each endpoint verifies both ML-DSA-65 and ECDSA P-384 signatures. Existing identities keep their keys. Run `rstream webtty identity show --name <name>` to check both algorithms.
+* With verified keyrings on both endpoints, use `--key-exchange` and `--authentication` to set independent requirements for each session. The Go client reports the negotiated suite in `ClientSession.CryptoSuite`. [Configure negotiated sessions](https://github.com/rstreamlabs/rstream-go/blob/main/docs/webtty/001-server-trust.md#negotiated-sessions)
+
+### Workspace devices
+
+* Match the enrollment profile to the active workspace keyset. New devices in standard builds default to `hybrid` and use separate keys for workspace envelopes and WebTTY. New classical signatures default to ECDSA P-384. For a peer that requires P-256, select `--signature ecdsa-p256-sha256` with the matching profile. [Enroll or rotate a device](https://github.com/rstreamlabs/rstream-go/blob/main/docs/webtty/001-server-trust.md#trust-a-cli-for-workspace-managed-webtty)
+
 ## [1.42.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.42.0) (2026-12-27)
 
 ### Upgrade
