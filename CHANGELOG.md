@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.43.0](https://github.com/rstreamlabs/rstream-go/compare/v1.42.0...v1.43.0) (2026-12-28)
+
+
+### Features
+
+* **webtty:** negotiate key exchange and endpoint signatures for devices and sessions ([#252](https://github.com/rstreamlabs/rstream-go/issues/252)) ([2d82708](https://github.com/rstreamlabs/rstream-go/commit/2d82708f024a1b57c9715e7357d188b17d5e015f))
+
 ## [1.42.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.42.0) (2026-12-27)
 
 ### Upgrade
