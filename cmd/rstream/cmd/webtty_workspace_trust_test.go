@@ -149,7 +149,7 @@ func TestWebTTYWorkspaceClientCredentialVerifierRejectsTampering(t *testing.T) {
 			name: "proof public key mismatch",
 			mutate: func(t *testing.T, enrollment *webTTYServerEnrollmentFile, endpointIdentity *webtty.WebTTYEndpointIdentity, credential []byte) (*webTTYServerEnrollmentFile, webtty.ClientProofVerification) {
 				t.Helper()
-				other, err := webtty.GenerateWebTTYEndpointIdentity()
+				other, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 				if err != nil {
 					t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 				}
@@ -242,7 +242,7 @@ func testWebTTYWorkspaceClientCredentialFixtureForOwner(t *testing.T, service bo
 		device.DeviceEnvelope = &envelope
 	}
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentityForSuite(material.webttyIdentity.KeyEnvelopeSuite)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -256,7 +256,7 @@ func testWebTTYWorkspaceClientCredentialFixtureForOwner(t *testing.T, service bo
 		ServerSigningKeyID:              webtty.EncodeE2EKeyMaterial(serverIdentity.Signing.KeyID),
 		ServerSigningPublicKey:          webtty.EncodeE2EKeyMaterial(serverIdentity.Signing.PublicKey),
 		ServerFingerprint:               webTTYServerPublicKeyFingerprint(serverIdentity.Encryption.PublicKey),
-		ServerKeyAlgorithm:              webTTYServerKeyAlgorithmX25519,
+		ServerKeyAlgorithm:              device.WebTTYKeyAlgorithm,
 		EncryptionPolicy:                webTTYServerEncryptionPolicyWorkspaceManaged,
 		EnrollmentStatus:                webTTYServerEnrollmentStatusOK,
 		WorkspaceTrustKeysetID:          "keyset-1",
@@ -310,7 +310,7 @@ func testWebTTYWorkspaceClientCredentialResolutionFixture(t *testing.T) (workspa
 
 func testWebTTYWorkspaceTrustEnrollment(t *testing.T) (*webTTYServerEnrollmentFile, *webtty.WebTTYEndpointIdentity) {
 	t.Helper()
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -346,8 +346,10 @@ func testResignWebTTYWorkspaceClientCredential(t *testing.T, credential []byte, 
 	if err != nil {
 		t.Fatalf("decodeWebTTYWorkspaceClientCredential() error = %v", err)
 	}
+	originalKey := workspaceTrustString(envelope.Payload, "device_public_signing_key")
 	mutate(envelope.Payload)
 	deviceMaterial := workspaceDeviceFile{
+		PublicSigningKey:  originalKey,
 		PrivateSigningKey: testWorkspaceDevicePrivateSigningKeyFromCredential(t, credential),
 	}
 	signingKey, err := parseWorkspaceDeviceSigningKey(deviceMaterial)

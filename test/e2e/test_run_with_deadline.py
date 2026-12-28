@@ -34,6 +34,50 @@ class DeadlineTests(unittest.TestCase):
         self.assertEqual(result.stdout, "input\n")
         self.assertEqual(result.stderr, "error\n")
 
+    def run_with_open_input(self, source, seconds=8, exit_seconds=1):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            payload.write_bytes(b"x" * 1048576)
+            return subprocess.run(
+                [
+                    sys.executable, str(HELPER), "--open-stdin", str(payload),
+                    "--exit-after-input", str(exit_seconds),
+                    str(seconds), sys.executable, "-c", source,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+
+    def test_slow_transfer_does_not_consume_exit_deadline(self):
+        result = self.run_with_open_input(
+            "import sys, time; time.sleep(1.25); print(len(sys.stdin.buffer.read(1048576)))"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "1048576\n")
+
+    def test_waiting_for_eof_exceeds_exit_deadline(self):
+        result = self.run_with_open_input("import sys; sys.stdin.buffer.read()")
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("with stdin still open", result.stderr)
+
+    def test_blocked_write_keeps_overall_deadline(self):
+        result = self.run_with_open_input("import time; time.sleep(30)", seconds=0.3)
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("0.3 second deadline", result.stderr)
+
+    def test_incomplete_delivery_cannot_pass(self):
+        result = self.run_with_open_input("import sys; sys.stdin.buffer.read(1)")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("before the full transfer", result.stderr)
+
+    def test_invalid_exit_timeout_never_executes(self):
+        for value in (0, -1, "nan", "inf"):
+            with self.subTest(value=value):
+                result = self.run_with_open_input("print('executed')", exit_seconds=value)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("executed", result.stdout)
+
     def test_invalid_deadline_never_executes(self):
         for value in (0, -1, "nan", "inf"):
             with self.subTest(value=value):

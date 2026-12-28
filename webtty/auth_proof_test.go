@@ -4,6 +4,7 @@ package webtty
 
 import (
 	"bytes"
+	"crypto/sha512"
 	"strings"
 	"testing"
 	"time"
@@ -305,4 +306,61 @@ func protoCloneConfig(src *pb.Config) *pb.Config {
 		}
 	}
 	return dst
+}
+
+func TestWebTTYP384ProofAndIdentity(t *testing.T) {
+	endpoint, err := GenerateEndpoint(CryptoSuiteP256P384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := EncodeWebTTYEndpointIdentityJSON(*endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := DecodeWebTTYEndpointIdentityJSON(doc)
+	if err != nil || !bytes.Equal(restored.Signing.KeyID, endpoint.Signing.KeyID) {
+		t.Fatalf("restore identity: %v", err)
+	}
+	wrong := bytes.Replace(doc, []byte(p384FileSuffix), []byte("-ecdsa-p256-v1"), 1)
+	if _, err := DecodeWebTTYEndpointIdentityJSON(wrong); err == nil {
+		t.Fatal("accepted incorrect signature metadata")
+	}
+	signing := endpoint.Signing
+	key, err := ParseWebTTYSigningPrivateKey(signing.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := testClientProofTranscript(t)
+	want := sha512.Sum384(transcript.CanonicalBytes())
+	hash, signature, err := SignWebTTYClientProofTranscript(nil, key, transcript)
+	if err != nil || !bytes.Equal(hash, want[:]) {
+		t.Fatalf("P-384 signature hash: %v", err)
+	}
+	if err := VerifyWebTTYClientProofTranscript(signing.PublicKey, transcript, signature); err != nil {
+		t.Fatal(err)
+	}
+	if digest, err := transcript.HashForSuite(SignatureSuiteECDSAP384SHA384); err != nil || !bytes.Equal(digest, hash) {
+		t.Fatalf("client transcript digest: %v", err)
+	}
+	if _, err := transcript.HashForSuite(0); err == nil {
+		t.Fatal("accepted unspecified signature suite")
+	}
+	server := ServerProofTranscript{SessionID: "test", SignatureSuites: []SignatureSuite{SignatureSuiteECDSAP384SHA384}}
+	serverHash, proof, err := SignWebTTYServerProofTranscript(nil, key, server)
+	if err != nil || !bytes.Equal(server.Hash(), serverHash) || len(serverHash) != sha512.Size384 {
+		t.Fatalf("server proof digest: %v", err)
+	}
+	if err := VerifyWebTTYServerProofTranscript(signing.PublicKey, server, proof); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := signIdentityDigest(nil, signing, transcript.Hash()); err == nil {
+		t.Fatal("allowed SHA-256 with P-384")
+	}
+	if verifyIdentityDigest(signing.PublicKey, transcript.Hash(), signature) == nil {
+		t.Fatal("verified a P-384 signature against a short digest")
+	}
+	transcript.ServerID += "changed"
+	if VerifyWebTTYClientProofTranscript(signing.PublicKey, transcript, signature) == nil {
+		t.Fatal("accepted a different transcript")
+	}
 }

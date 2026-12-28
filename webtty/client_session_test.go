@@ -334,6 +334,12 @@ func TestOpenClientSessionRequiresServerHelloWhenServerIdentityExpected(t *testi
 	serverPublic := serverIdentity.Public()
 	server := newClientSessionTestServer(t, func(conn *websocket.Conn) {
 		defer conn.Close()
+		if DefaultEndpointSuite().ID == CryptoSuiteXWingComposite {
+			hello := readWebTTYMessage(t, conn).GetClientHello()
+			if hello.GetOffer() == nil || hello.GetProtocolVersion() != pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_2 {
+				t.Fatal("expected only a v2 offer before server authentication")
+			}
+		}
 		writeWebTTYMessage(t, conn, &pb.Message{Payload: &pb.Message_Ack{Ack: &pb.Ack{}}})
 		_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		if _, _, err := conn.ReadMessage(); err == nil {
@@ -373,11 +379,11 @@ func TestOpenClientSessionReturnsProtocolErrorBeforeServerHello(t *testing.T) {
 }
 
 func TestOpenClientSessionRejectsUnsignedServerHelloBeforeOpen(t *testing.T) {
-	serverIdentity, err := GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
 	}
-	clientIdentity, err := GenerateWebTTYEndpointIdentity()
+	clientIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(client) error = %v", err)
 	}
@@ -406,7 +412,7 @@ func TestOpenClientSessionRejectsUnsignedServerHelloBeforeOpen(t *testing.T) {
 }
 
 func TestOpenClientSessionRejectsClientProofRequirementWithoutIdentityBeforeOpen(t *testing.T) {
-	serverIdentity, err := GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -433,11 +439,11 @@ func TestOpenClientSessionRejectsClientProofRequirementWithoutIdentityBeforeOpen
 }
 
 func TestOpenClientSessionSendsClientProofAfterSignedServerHello(t *testing.T) {
-	serverIdentity, err := GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(server) error = %v", err)
 	}
-	clientIdentity, err := GenerateWebTTYEndpointIdentity()
+	clientIdentity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(client) error = %v", err)
 	}

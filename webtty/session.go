@@ -23,6 +23,7 @@ import (
 )
 
 type session struct {
+	selection       *pb.CryptoSelection
 	conn            messageConn
 	cfg             *ServerConfig
 	logger          *slog.Logger
@@ -129,6 +130,8 @@ func (r *sessionOpenResources) close() {
 
 const managedAttachUnsupportedMessage = "managed WebTTY attach is handled by the rstream engine; direct WebTTY servers accept only new Open sessions"
 
+var errWebTTYKnownEndpointRequired = errors.New("WebTTY server requires authenticated E2E with a known server endpoint identity and authenticated negotiation")
+
 var errSessionOperationTimeout = errors.New("operation timeout")
 
 func newSession(conn messageConn, cfg *ServerConfig, logger *slog.Logger, sessionID string, transport WebTTYTransport) *session {
@@ -137,6 +140,9 @@ func newSession(conn messageConn, cfg *ServerConfig, logger *slog.Logger, sessio
 	}
 	if cfg.MaxMessageSize != nil && *cfg.MaxMessageSize > 0 {
 		conn.SetReadLimit(*cfg.MaxMessageSize)
+	}
+	if cfg.EndpointKeyring != nil {
+		cfg = cloneServerConfig(cfg)
 	}
 	sessionCtx, cancel := context.WithCancel(context.Background())
 	s := &session{
@@ -172,12 +178,16 @@ func newSession(conn messageConn, cfg *ServerConfig, logger *slog.Logger, sessio
 }
 
 func (s *session) run() {
-	if err := s.validateE2EConfig(); err != nil {
+	if err := s.cfg.CryptoPolicy.Validate(); err != nil {
 		s.error(err)
 		return
 	}
-	initial, err := s.readWebTransportInitialMessageIfNeeded()
+	initial, err := s.readInitialMessageIfNeeded()
 	if err != nil {
+		s.error(err)
+		return
+	}
+	if err := s.validateE2EConfig(); err != nil {
 		s.error(err)
 		return
 	}
@@ -327,8 +337,28 @@ func (s *session) isClosed() bool {
 	return s.closed
 }
 
-func (s *session) readWebTransportInitialMessageIfNeeded() (*pb.Message, error) {
-	if s.transport != WebTTYTransportWebTransport || s.cfg == nil || s.cfg.EndpointIdentity == nil {
+func (s *session) readInitialMessageIfNeeded() (*pb.Message, error) {
+	negotiated := s.cfg.EndpointKeyring != nil
+	if negotiated {
+		if s.cfg.EndpointIdentity != nil || s.cfg.PayloadCrypto != nil || s.cfg.PayloadCryptoResolver != nil {
+			return nil, ErrInvalidCryptoPolicy
+		}
+	} else if s.cfg.EndpointIdentity != nil {
+		public := s.cfg.EndpointIdentity.Public()
+		suite, err := s.cfg.CryptoPolicy.checkIdentity(&public)
+		if err != nil {
+			return nil, err
+		}
+		negotiated = suite.ID == CryptoSuiteXWingComposite || suite.Signature == SignatureSuiteECDSAP384SHA384
+	} else if s.cfg.CryptoPolicy.configured() {
+		return nil, ErrNoCryptoSuite
+	}
+	if negotiated || s.cfg.CryptoPolicy.configured() {
+		if webTTYAuthRequirement(s.cfg) != AuthRequirementClientProof || s.cfg.RequireSessionKeyGrant == nil || !*s.cfg.RequireSessionKeyGrant {
+			return nil, ErrInvalidCryptoPolicy
+		}
+	}
+	if !negotiated && (s.transport != WebTTYTransportWebTransport || s.cfg.EndpointIdentity == nil) {
 		return nil, nil
 	}
 	mt, data, err := s.conn.ReadMessage()
@@ -343,7 +373,28 @@ func (s *session) readWebTransportInitialMessageIfNeeded() (*pb.Message, error) 
 		return nil, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 	}
 	s.logProtoMessage("received", &msg)
-	if _, ok := msg.Payload.(*pb.Message_ClientHello); ok {
+	if negotiated {
+		if msg.GetClientHello() == nil {
+			_ = s.sendError(errWebTTYKnownEndpointRequired)
+			// The WebTransport close capsule can arrive before the stream's last
+			// message. Repeat only this public protocol reason on the session.
+			if conn, ok := s.conn.(*webTransportMessageConn); ok {
+				_ = conn.closeWithReason(errWebTTYKnownEndpointRequired.Error())
+			}
+			return nil, errWebTTYKnownEndpointRequired
+		}
+		if err := s.negotiate(msg.GetClientHello(), time.Now()); err != nil {
+			if errors.Is(err, ErrInvalidCryptoPolicy) || errors.Is(err, ErrNoCryptoSuite) {
+				_ = s.sendError(err)
+			}
+			return nil, err
+		}
+		return nil, nil
+	}
+	if hello := msg.GetClientHello(); hello != nil {
+		if hello.Offer != nil || hello.ProtocolVersion != pb.ProtocolVersion_PROTOCOL_VERSION_WEBTTY_1 {
+			return nil, ErrInvalidCryptoPolicy
+		}
 		return nil, nil
 	}
 	return &msg, nil
@@ -571,7 +622,7 @@ func (s *session) handleMessage(m *pb.Message) error {
 	case *pb.Message_Heartbeat:
 		return nil
 	case *pb.Message_ClientHello:
-		return nil
+		return ErrInvalidCryptoPolicy
 	case *pb.Message_Parameter:
 		if payload.Parameter == nil {
 			return fmt.Errorf("missing parameter")
@@ -1110,6 +1161,10 @@ func (s *session) sendError(err error) error {
 
 func webTTYProtocolErrorForError(err error) (*pb.ProtocolError, bool) {
 	switch {
+	case errors.Is(err, errWebTTYKnownEndpointRequired):
+		return &pb.ProtocolError{Code: pb.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNKNOWN_SERVER, Msg: err.Error()}, true
+	case errors.Is(err, ErrInvalidCryptoPolicy), errors.Is(err, ErrNoCryptoSuite):
+		return &pb.ProtocolError{Code: pb.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_SUITE, Msg: err.Error()}, true
 	case errors.Is(err, errWebTTYClientProofRequired):
 		return &pb.ProtocolError{
 			Code: pb.ProtocolErrorCode_PROTOCOL_ERROR_CODE_CLIENT_PROOF_REQUIRED,

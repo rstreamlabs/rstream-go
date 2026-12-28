@@ -853,6 +853,8 @@ func testWebTTYKeyGrantMetadata(t *testing.T, grant *webtty.SessionKeyGrant) rst
 	keyEnvelopeSuite := "hpke-x25519-hkdf-sha256-aes-256-gcm"
 	if grant.KeyEnvelopeSuite == webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce {
 		keyEnvelopeSuite = "p256-hkdf-sha256-aes-256-gcm-random-nonce"
+	} else if grant.KeyEnvelopeSuite == webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM {
+		keyEnvelopeSuite = "hpke-xwing-hkdf-sha256-aes-256-gcm"
 	} else if grant.KeyEnvelopeSuite != webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM {
 		t.Fatalf("unsupported test key envelope suite %d", grant.KeyEnvelopeSuite)
 	}

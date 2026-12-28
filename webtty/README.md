@@ -19,20 +19,93 @@ to the Engine address. For example, with `rstrm://shell` and an Engine at
 
 ## Encryption formats
 
-The Go helpers implement two profiles. Select a profile when creating identities; an existing identity is not silently converted.
+Select a profile when creating an identity. Existing identities keep their original suite.
 
 | Profile | Terminal payload suite | Session-key envelope suite | Availability |
 | --- | --- | --- | --- |
-| Standard default | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-x25519-hkdf-sha256-aes-256-gcm` | Standard build; X25519 encryption identity. |
+| `classical` | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-x25519-hkdf-sha256-aes-256-gcm` | Standard build; X25519 encryption identity. |
+| `hybrid` (standard default) | `aes-256-gcm`, fresh 96-bit nonce per message | `hpke-xwing-hkdf-sha256-aes-256-gcm` | Standard build with an X-Wing recipient identity. |
 | `fips-compatible` | `aes-256-gcm-random-nonce` | `p256-hkdf-sha256-aes-256-gcm-random-nonce` | Standard and FIPS builds; P-256 ECDH, HKDF-SHA256, internally generated nonces. |
 
-ChaCha20-Poly1305 identifiers are reserved, not selectable implementations; the helpers reject unsupported suites. A FIPS build accepts only the second profile over WebTransport. Protocol interoperability, including browser WebCrypto, does not attest a CMVP-validated deployment. See the [FIPS profile](../docs/017-fips-140-3-profile.md) for artifact and transport boundaries.
+For [explicit endpoint trust](../docs/webtty/001-server-trust.md#require-end-to-end-terminal-encryption),
+use `GenerateWebTTYEndpointIdentity()` to create a new identity for this
+build. On a standard build the two endpoints sign with ML-DSA-65 and ECDSA
+P-384. For a classical signature with X-Wing, use
+`GenerateEndpoint(CryptoSuiteXWingP384)`. The older
+`GenerateWebTTYEndpointIdentityForSuite` helper always pairs the supplied
+envelope with ECDSA P-256.
+
+The
+[HPKE hybrid specification](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)
+is still a draft. Test both endpoints and recording replay before upgrades.
+X-Wing combines ML-KEM-768 and X25519 in HPKE
+base mode with HKDF-SHA256 and AES-256-GCM. It uses a 1216-byte public
+key, a 32-byte private seed and a 1120-byte encapsulation. Keep the suite
+with the private seed when storing it. The length alone is ambiguous.
+
+The server signs its advertised suite. The client checks the pinned public
+identity and binds the grant to the selected suite. Every recipient of a
+session key must use the same suite. Terminal encryption uses AES-256-GCM
+in every profile. Set `SessionConfig.Keyrings` and `ServerConfig.EndpointKeyring`
+to negotiate among provisioned keys. `CryptoPolicy` limits eligible suites.
+See [negotiated sessions](../docs/webtty/001-server-trust.md#negotiated-sessions)
+for the suite IDs. After `OpenClientSession` succeeds, `ClientSession.CryptoSuite`
+reports the suite for an authenticated, encrypted opening.
+
+ChaCha20-Poly1305 identifiers are reserved. A FIPS build accepts only
+`fips-compatible` over WebTransport. Protocol interoperability, including browser WebCrypto, does not attest a CMVP-validated deployment. See the [FIPS profile](../docs/017-fips-140-3-profile.md) for artifact and transport boundaries.
 
 Recorded E2E events expose both `key_context` and `key_context_raw`.
 `key_context` is for inspection and may be represented as JSON. Consumers that
 reconstruct an E2E session envelope for replay, join, or decrypt-material flows
 must use `key_context_raw`, which is the unpadded base64url encoding of the
 exact key-envelope/AAD context bytes used by the endpoint.
+
+## Key exchange and authentication policies
+
+`CryptoSuites()` lists complete envelope, signature and payload combinations.
+Use `SelectCryptoSuite(server, client, policies...)` to check two offers
+against local requirements. Include only trusted, provisioned keys and
+exclude any suite unavailable to even one recipient.
+
+```go
+suite, err := webtty.SelectCryptoSuite(
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteX25519P384, webtty.CryptoSuiteXWingP384},
+    []webtty.CryptoSuiteID{webtty.CryptoSuiteXWingP384},
+    webtty.CryptoPolicy{KeyExchange: webtty.PostQuantumRequired},
+)
+```
+
+The example requires hybrid key exchange and accepts classical authentication.
+Set `Authentication` independently to require hybrid endpoint proofs. Each
+policy can further restrict `Suites`. A malformed list or a conflict returns
+an error. Authenticate the remote offer before relying on the result.
+
+New session policies do not change the grant of a recording. Retain the
+original authorized recipient key and suite for replay.
+
+## Identity history and recording access
+
+[Create or import a keyring](../docs/webtty/001-server-trust.md#versioned-endpoint-keys)
+and call `LoadKeyring` for an owner-only file. `Endpoint` resolves a copy
+of a current pair by envelope suite and time. With multiple signers, use
+`Select` with the complete suite ID. `AddSessionSignerForSuite` adds an
+independent ECDSA signer to a composite identity. The original
+`AddSessionSigner` method selects P-256. `PublicJSON` exports the
+signed public history. An enrollment must bind the ID, usage and initial
+fingerprint to the authorized principal through a trusted channel.
+
+Call `ParsePublicKeyring` to verify a history. On updates, call the
+**stored** record's `AcceptUpdate` and persist the accepted result with
+the authorization before using it. The history must extend the exact
+trusted prefix. Recheck `Active` at admission and attachment. The last
+generation alone can authorize a replacement and a signed revocation is
+terminal. Expiry never reactivates an older signer.
+
+For authorized replay, resolve `ArchiveRecipient` by the original envelope
+suite and key ID. The retained key and grant allow later decryption, even
+for an observer who saved both and subsequently obtained the private key.
+Keep this path separate from live admission and limit access to backups.
 
 ## Attach to a live managed session
 

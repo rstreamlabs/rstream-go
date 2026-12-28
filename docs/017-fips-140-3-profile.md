@@ -86,7 +86,8 @@ client-and-server FIPS deployment requires both a FIPS client artifact and the
 FIPS Enterprise Edition standalone Engine, each operated inside its documented
 profile and environment.
 
-The standard build accepts both the legacy and FIPS-compatible WebTTY suites.
+The standard build supports X25519, P-256 and the experimental
+[X-Wing profile](../webtty/README.md#encryption-formats) for explicit keys.
 The FIPS build accepts only
 `p256-hkdf-sha256-aes-256-gcm-random-nonce` paired with
 `aes-256-gcm-random-nonce`, and only on WebTransport. Suite negotiation,
@@ -209,9 +210,10 @@ WebTransport path. An already known published HTTPS endpoint can be used with
 if needed, `--tls-ca-file`, without client control-plane discovery. These explicit
 options do not waive server admission or a workspace E2E requirement.
 
-FIPS builds create P-256 WebTTY endpoint identities and workspace-device
-identities by default. A standard CLI can prepare compatible material
-explicitly:
+New WebTTY endpoints and workspace devices in FIPS builds use P-256 for
+key agreement and ECDSA P-384 with SHA-384 for signatures. For peers
+that require P-256 signatures, add `--signature ecdsa-p256-sha256`.
+A standard CLI can prepare compatible material with the same profile.
 
 ```bash
 rstream webtty identity create --name secure-shell --crypto-profile=fips-compatible

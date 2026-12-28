@@ -10,3 +10,13 @@ regexes = [
   '''h/Qmj86kO0KYhye/YP\+jjZKovPoohlp51/2Xu8E/Wos=''',
   '''e30\.eyJ0eXBlIjoicGF0IiwiZXhwIjoyMDAwMDAwMDAwLCJ0b2tlbl9lbmRwb2ludCI6InRva2VuLTEiLCJwZXJtaXNzaW9ucyI6WyJ0dXJuLnJlbGF5LmFsbG9jYXRlIl19\.sig''',
 ]
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Public X-Wing algorithm identifier in the browser approval vector"
+condition = "AND"
+paths = ['''^cmd/rstream/cmd/testdata/workspace-hybrid-browser\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"webtty_key_algorithm": "webtty-xwing-hpke-v1",$''']

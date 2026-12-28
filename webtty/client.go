@@ -28,6 +28,8 @@ import (
 )
 
 type ClientConfig struct {
+	CryptoPolicy           CryptoPolicy
+	Keyrings               *ClientKeyrings
 	URL                    string
 	Transport              WebTTYTransport
 	DialContext            func(context.Context, string, string) (net.Conn, error)
@@ -96,6 +98,7 @@ type AttachConfig struct {
 }
 
 type clientRuntime struct {
+	offer            *pb.CryptoOffer
 	ctx              context.Context
 	conn             messageConn
 	cfg              *ClientConfig

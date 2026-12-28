@@ -12,7 +12,7 @@ import (
 )
 
 func TestNewWebTTYServerAdmissionProofLabelSignsVerifiableProof(t *testing.T) {
-	identity, err := GenerateWebTTYEndpointIdentity()
+	identity, err := GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}

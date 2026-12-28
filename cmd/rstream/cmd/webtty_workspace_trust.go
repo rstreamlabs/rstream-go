@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/sha256"
+
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -136,7 +136,7 @@ func verifyWebTTYWorkspaceClientCredential(enrollment *webTTYServerEnrollmentFil
 		return nil, err
 	}
 	publicSigningKey := workspaceTrustString(payload, "client_signing_public_key")
-	if err := verifyWorkspaceP256Signature(publicSigningKey, payload, envelope.Signature, "workspace-managed WebTTY client credential"); err != nil {
+	if err := verifyWorkspaceSignature(publicSigningKey, payload, envelope.Signature, "workspace-managed WebTTY client credential"); err != nil {
 		return nil, err
 	}
 	return append([]byte(nil), verification.Proof.SigningPublicKey...), nil
@@ -177,6 +177,9 @@ func validateWebTTYWorkspaceClientCredentialPayload(enrollment *webTTYServerEnro
 		return fmt.Errorf("workspace-managed WebTTY client credential signing key id does not match proof")
 	}
 	publicSigningKey := workspaceTrustString(payload, "client_signing_public_key")
+	if hybridWorkspaceKey(publicSigningKey) != hybridWorkspaceKey(enrollment.WorkspaceTrustPublicSigningKey) {
+		return fmt.Errorf("workspace-managed WebTTY device and keyset signature profiles do not match")
+	}
 	devicePublicSigningKey := workspaceTrustString(payload, "device_public_signing_key")
 	if publicSigningKey == "" || publicSigningKey != devicePublicSigningKey {
 		return fmt.Errorf("workspace-managed WebTTY client credential signing key does not match trusted device")
@@ -212,7 +215,7 @@ func validateWebTTYWorkspaceClientCredentialPayload(enrollment *webTTYServerEnro
 	if !workspaceClientCredentialTrustPayloadMatches(enrollment, payload, trustPayload) {
 		return fmt.Errorf("workspace-managed WebTTY client credential trust payload does not match device")
 	}
-	if err := verifyWorkspaceP256Signature(enrollment.WorkspaceTrustPublicSigningKey, trustPayload, workspaceTrustString(payload, "trust_keyset_signature"), "workspace-managed WebTTY device trust"); err != nil {
+	if err := verifyWorkspaceSignature(enrollment.WorkspaceTrustPublicSigningKey, trustPayload, workspaceTrustString(payload, "trust_keyset_signature"), "workspace-managed WebTTY device trust"); err != nil {
 		return err
 	}
 	return nil
@@ -327,8 +330,26 @@ func workspaceTrustString(payload map[string]any, key string) string {
 	return value
 }
 
-func verifyWorkspaceP256Signature(publicSigningKey string, payload any, signature string, label string) error {
-	publicKey, err := workspaceP256PublicSigningKey(publicSigningKey)
+func hybridWorkspaceKey(public string) bool {
+	return len(public) == base64.RawURLEncoding.EncodedLen(1952+97)
+}
+
+func verifyWorkspaceSignature(publicSigningKey string, payload any, signature, label string) error {
+	if !hybridWorkspaceKey(publicSigningKey) {
+		return verifyWorkspaceECDSASignature(publicSigningKey, payload, signature, label)
+	}
+	canonical, err := workspaceCanonicalJSON(payload)
+	if err != nil {
+		return err
+	}
+	if !verifyHybridWorkspaceSignature(publicSigningKey, []byte(canonical), signature) {
+		return fmt.Errorf("%s signature is invalid", label)
+	}
+	return nil
+}
+
+func verifyWorkspaceECDSASignature(publicSigningKey string, payload any, signature string, label string) error {
+	publicKey, err := workspaceECDSAPublicSigningKey(publicSigningKey)
 	if err != nil {
 		return fmt.Errorf("%s public signing key is invalid: %w", label, err)
 	}
@@ -340,21 +361,22 @@ func verifyWorkspaceP256Signature(publicSigningKey string, payload any, signatur
 	if err != nil {
 		return fmt.Errorf("%s signature is not base64url: %w", label, err)
 	}
-	digest := sha256.Sum256([]byte(canonical))
-	if ecdsa.VerifyASN1(publicKey, digest[:], rawSignature) {
+	digest := workspaceECDSADigest(publicKey.Curve, []byte(canonical))
+	if ecdsa.VerifyASN1(publicKey, digest, rawSignature) {
 		return nil
 	}
-	if len(rawSignature) == 64 {
-		r := new(big.Int).SetBytes(rawSignature[:32])
-		s := new(big.Int).SetBytes(rawSignature[32:])
-		if ecdsa.Verify(publicKey, digest[:], r, s) {
+	width := len(digest)
+	if len(rawSignature) == 2*width {
+		r := new(big.Int).SetBytes(rawSignature[:width])
+		s := new(big.Int).SetBytes(rawSignature[width:])
+		if ecdsa.Verify(publicKey, digest, r, s) {
 			return nil
 		}
 	}
 	return fmt.Errorf("%s signature is invalid", label)
 }
 
-func workspaceP256PublicSigningKey(publicSigningKey string) (*ecdsa.PublicKey, error) {
+func workspaceECDSAPublicSigningKey(publicSigningKey string) (*ecdsa.PublicKey, error) {
 	der, err := base64.RawURLEncoding.DecodeString(publicSigningKey)
 	if err != nil {
 		return nil, err

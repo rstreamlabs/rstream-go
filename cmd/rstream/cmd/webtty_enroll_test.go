@@ -70,10 +70,10 @@ func TestRunWebTTYServerEnrollWritesLocalEnrollment(t *testing.T) {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}
-		publicKey, err := webtty.DecodeE2EKeyMaterial(seen.ServerPublicKey, webtty.E2EX25519PublicKeySize, "server public key")
+		publicKey, err := webtty.DecodeE2EKeyMaterial(seen.ServerPublicKey, webtty.E2EXWingPublicKeySize, "server public key")
 		signingPublicKey, signingErr := webtty.DecodeE2EKeyMaterial(seen.ServerSigningPublicKey, 0, "server signing public key")
 		signingKeyID, keyErr := webtty.DecodeE2EKeyMaterial(seen.ServerSigningKeyID, webtty.WebTTYSigningKeyIDSize, "server signing key id")
-		if err != nil || signingErr != nil || keyErr != nil || !strings.EqualFold(seen.ServerFingerprint, webTTYServerPublicKeyFingerprint(publicKey)) || !strings.EqualFold(webtty.EncodeE2EKeyMaterial(webtty.WebTTYSigningKeyID(signingPublicKey)), webtty.EncodeE2EKeyMaterial(signingKeyID)) || seen.ServerKeyAlgorithm != webTTYServerKeyAlgorithmX25519 {
+		if err != nil || signingErr != nil || keyErr != nil || !strings.EqualFold(seen.ServerFingerprint, webTTYServerPublicKeyFingerprint(publicKey)) || !strings.EqualFold(webtty.EncodeE2EKeyMaterial(webtty.WebTTYSigningKeyID(signingPublicKey)), webtty.EncodeE2EKeyMaterial(signingKeyID)) || seen.ServerKeyAlgorithm != webtty.WebTTYKeyAlgorithmXWing {
 			http.Error(w, "unexpected enrollment payload", http.StatusBadRequest)
 			return
 		}
@@ -313,8 +313,8 @@ func TestRunWebTTYServerEnrollAutoPinsWorkspaceManagedTrust(t *testing.T) {
 			payload := workspaceWebTTYServerTrustApprovalPayload(enrollment, envelope.KeysetID, material.file.DeviceKeyID, req.SignedAt)
 			if req.ActorDeviceKeyID != material.file.DeviceKeyID ||
 				req.KeysetID != envelope.KeysetID ||
-				verifyWorkspaceP256Signature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
-				verifyWorkspaceP256Signature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
+				verifyWorkspaceECDSASignature(material.file.PublicSigningKey, payload, req.ActorSignature, "actor") != nil ||
+				verifyWorkspaceECDSASignature(keysetPublic, payload, req.KeysetSignature, "keyset") != nil {
 				http.Error(w, "invalid trust payload", http.StatusBadRequest)
 				return
 			}
@@ -428,7 +428,7 @@ func TestRunWebTTYServerEnrollWorkspaceManagedRequiresTrustedDeviceBeforeEnroll(
 }
 
 func TestLoadWebTTYServerEnrollmentFileRejectsUnsupportedEncryptionPolicy(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -460,7 +460,7 @@ func TestLoadWebTTYServerEnrollmentFileRejectsWeakPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX file mode validation is not enforced on Windows")
 	}
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -579,7 +579,7 @@ func testWebTTYCurrentDeviceResolution(t *testing.T, device workspaceDeviceFile,
 	if err != nil {
 		t.Fatalf("workspaceSHA256Base64URL(device trust) error = %v", err)
 	}
-	signature, err := signWorkspacePayload(keysetPrivate, payload)
+	signature, err := signWorkspacePayload(classicalWorkspaceSigner(keysetPrivate), payload)
 	if err != nil {
 		t.Fatalf("signWorkspacePayload(device trust) error = %v", err)
 	}
