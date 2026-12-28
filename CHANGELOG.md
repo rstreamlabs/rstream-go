@@ -1,6 +1,32 @@
 # Changelog
 
-## [1.41.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.41.0) (2026-12-26)
+## [1.42.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...v1.42.0) (2026-12-27)
+
+### Upgrade
+
+* Upgrade self-hosted Engines to a version that supports protocol 1.4.8 before updating the CLI or Go SDK. Older Engines reject these clients with error `2030`, even for private tunnels.
+
+### Guest access
+
+* Projects in the guest access pilot can share an HTTP service or read-only files by email code, organization sign-in or shared password. Use `--guest-until` to set a deadline. An authorized script can still use a separate tunnel token when `--token-auth` is enabled. [Share an HTTPS link with guests](https://github.com/rstreamlabs/rstream-go/blob/main/docs/022-guest-access.md)
+* In Go, set `TunnelProperties.Guest` to choose the audience. Tunnel inventory reports the method without exposing recipients or passwords.
+* The local MCP server accepts email and organization policies for previews. Use the CLI for password-protected links.
+
+### Interactive CLI
+
+* `rstream ui` shows when a newer stable CLI is available for your platform. Interactive `forward` and `files` sessions highlight the update without adding color to text or JSON output.
+* `rstream files` keeps the status rows in place while connecting and reconnecting.
+
+### File sharing
+
+* When a session expires, the file browser clears the directory listing and offers a sign-in link. If access is denied, it directs visitors to the folder owner.
+
+### Tunnel diagnostics
+
+* `rstream doctor` warns when TLS connects without negotiating the tunnel protocol. Check `details.alpn` in the JSON report.
+* When a native tunnel receives an HTTP response, the Go client identifies it in the error message. Check the Engine address and whether the proxy supports `rstrm/1`.
+
+## [1.41.0](https://github.com/rstreamlabs/rstream-go/compare/v1.40.1...47c676cdfe83c54d34bb2bf17879ca8d06e986ae) (2026-12-26)
 
 ### CLI update notices
 
