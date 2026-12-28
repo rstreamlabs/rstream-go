@@ -248,66 +248,40 @@ cpp_client_text_with_home() {
   [ "$out" = "$expected" ]
 }
 
-go_client_remote_exit_before_eof() {
+client_remote_exit_before_eof() {
   local label=$1
   local expected_size=$2
-  shift 2
-  local fifo="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.fifo"
+  local format=$3
+  shift 3
   local output="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.out"
-  mkfifo "$fifo"
-  { dd if="$EARLY_EXIT_PAYLOAD" bs="$expected_size" count=1 status=none; sleep 5; } >"$fifo" &
-  local producer=$!
-  PIDS+=("$producer")
-  local started
-  started=$(python3 -c 'import time; print(time.monotonic())')
   local rc=0
-  python3 "$ROOT/test/e2e/run_with_deadline.py" "$TIMEOUT_SECONDS" "$RSTREAM" webtty exec "$@" -- /usr/bin/env python3 -c "import sys; print(len(sys.stdin.buffer.read($expected_size)))" <"$fifo" >"$output" 2>&1 || rc=$?
-  local finished
-  finished=$(python3 -c 'import time; print(time.monotonic())')
-  kill "$producer" 2>/dev/null || true
-  wait "$producer" 2>/dev/null || true
+  python3 "$ROOT/test/e2e/run_with_deadline.py" \
+    --open-stdin "$EARLY_EXIT_PAYLOAD" --exit-after-input 4 \
+    "$TIMEOUT_SECONDS" "$@" -- /usr/bin/env python3 -c \
+    "import sys; print(len(sys.stdin.buffer.read($expected_size)))" >"$output" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     cat "$output"
     return "$rc"
   fi
-  python3 - "$started" "$finished" <<'PY' || return 1
-import sys
-elapsed = float(sys.argv[2]) - float(sys.argv[1])
-if elapsed >= 4:
-    raise SystemExit(f"client waited {elapsed:.3f}s for local stdin EOF after remote exit")
-PY
-  python3 "$ROOT/test/e2e/webtty_exec_assert.py" "$expected_size" --newline <"$output"
+  if [ "$format" = "json" ]; then
+    python3 "$ROOT/test/e2e/webtty_exec_assert.py" "$expected_size" --newline <"$output"
+  else
+    [ "$(cat "$output")" = "$expected_size" ]
+  fi
+}
+
+go_client_remote_exit_before_eof() {
+  local label=$1
+  local expected_size=$2
+  shift 2
+  client_remote_exit_before_eof "$label" "$expected_size" json "$RSTREAM" webtty exec "$@"
 }
 
 cpp_client_remote_exit_before_eof() {
   local label=$1
   local expected_size=$2
   shift 2
-  local fifo="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.fifo"
-  local output="$TMP_DIR/${label//[^A-Za-z0-9_.-]/_}.out"
-  mkfifo "$fifo"
-  { dd if="$EARLY_EXIT_PAYLOAD" bs="$expected_size" count=1 status=none; sleep 5; } >"$fifo" &
-  local producer=$!
-  PIDS+=("$producer")
-  local started
-  started=$(python3 -c 'import time; print(time.monotonic())')
-  local rc=0
-  python3 "$ROOT/test/e2e/run_with_deadline.py" "$TIMEOUT_SECONDS" "$CPP_CLIENT" "$@" -i -T -- /usr/bin/env python3 -c "import sys; print(len(sys.stdin.buffer.read($expected_size)))" <"$fifo" >"$output" 2>&1 || rc=$?
-  local finished
-  finished=$(python3 -c 'import time; print(time.monotonic())')
-  kill "$producer" 2>/dev/null || true
-  wait "$producer" 2>/dev/null || true
-  if [ "$rc" -ne 0 ]; then
-    cat "$output"
-    return "$rc"
-  fi
-  python3 - "$started" "$finished" <<'PY' || return 1
-import sys
-elapsed = float(sys.argv[2]) - float(sys.argv[1])
-if elapsed >= 4:
-    raise SystemExit(f"client waited {elapsed:.3f}s for local stdin EOF after remote exit")
-PY
-  [ "$(cat "$output")" = "$expected_size" ]
+  client_remote_exit_before_eof "$label" "$expected_size" text "$CPP_CLIENT" "$@" -i -T
 }
 
 go_client_archive() {
@@ -513,7 +487,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-js",
         "key_id": identity["encryption_key_id"],
@@ -579,6 +553,95 @@ if [ "$PROFILE" = "full-direct" ]; then
   wait_tcp "$go_cpp_plain_addr"
   run_case "cpp-client/go-server/plain" cpp_client_text "go-server-plain" --uri="$go_cpp_plain_addr" --transport=plain -I -T -- /bin/sh -c "printf go-server-plain"
   run_case "cpp-client/go-server/plain/remote-exit-before-eof" cpp_client_remote_exit_before_eof "cpp-go-plain-early-exit" "$EARLY_EXIT_SIZE" --uri="$go_cpp_plain_addr" --transport=plain
+
+  for label in xwing p256 composite xwing-p384 x25519-p384 p256-p384; do
+    profile=hybrid
+    signature=ecdsa-p256-sha256
+    case "$label" in
+      p256) profile=fips-compatible ;;
+      xwing-p384) signature=ecdsa-p384-sha384 ;;
+      x25519-p384) profile=classical; signature=ecdsa-p384-sha384 ;;
+      p256-p384) profile=fips-compatible; signature=ecdsa-p384-sha384 ;;
+      composite) signature=mldsa65-ecdsa-p384-sha512 ;;
+    esac
+    profile_client="$TMP_DIR/$label-client.identity.json"
+    "$RSTREAM" webtty identity create --identity-file "$profile_client" --crypto-profile "$profile" --signature "$signature" >/dev/null
+    profile_authorized=$(authorized_client_from_identity "$profile_client")
+    profile_ring="$TMP_DIR/$label-client.keyring.json"
+    "$RSTREAM" webtty identity keyring import --source "$profile_client" --file "$profile_ring" --valid-for 1h >/dev/null
+    for native in go cpp; do
+      profile_addr="127.0.0.1:$(reserve_port)"
+      profile_server="$TMP_DIR/$label-$native.identity.json"
+      "$RSTREAM" webtty identity create --identity-file "$profile_server" --crypto-profile "$profile" --signature "$signature" >/dev/null
+      profile_known=$(known_server_from_identity "$profile_server")
+      if [ "$native" = go ]; then
+        start_go_server "$label-go" --listen "$profile_addr" --allow-unauthenticated --e2e --identity-file "$profile_server" --authorized-client-key "$profile_authorized"
+      else
+        server_ring="$TMP_DIR/$label-server.keyring.json"
+        "$RSTREAM" webtty identity keyring import --source "$profile_server" --file "$server_ring" --valid-for 1h >/dev/null
+        start_cpp_server "$label-cpp" --uri="$profile_addr" --transport=websocket --allow-unauthenticated --e2e --identity-file="$server_ring" --authorized-client-key="$profile_authorized"
+      fi
+      wait_tcp "$profile_addr"
+      run_case "go-client/$native-server/ws/$label" go_exec_text "go-$label" --url "ws://$profile_addr" --known-server-key "$profile_known" --identity-file "$profile_client" -- /bin/sh -c "printf go-$label"
+      run_case "cpp-client/$native-server/ws/$label" cpp_client_text "cpp-$label" --uri="$profile_addr" --transport=websocket --known-server-key="$profile_known" --identity-file="$profile_ring" -I -T -- /bin/sh -c "printf cpp-$label"
+      run_case "js-client/$native-server/ws/$label" env WEBTTY_RUNTIME_E2E_URL="ws://$profile_addr" WEBTTY_RUNTIME_E2E_RECIPIENT="$profile_known" WEBTTY_RUNTIME_E2E_CLIENT_IDENTITY_FILE="$profile_client" WEBTTY_RUNTIME_E2E_KEY_CONTEXT="runtime/js-$label" npm --prefix "$JS_ROOT/packages/webtty" run test:runtime
+    done
+  done
+
+  for role in client server; do
+    ring="$TMP_DIR/$role.keys"
+    "$RSTREAM" webtty identity keyring create --file "$ring" --signing mldsa65-ecdsa-p384-sha512,ecdsa-p384-sha384,ecdsa-p256-sha256 --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1,webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1 --valid-for 1h >/dev/null
+    "$RSTREAM" webtty identity keyring public --file "$ring" >"$ring.pub"
+  done
+  for profile in composite classical; do
+    signer=ecdsa-p384-sha384
+    if [ "$profile" = composite ]; then signer=mldsa65-ecdsa-p384-sha512; fi
+    "$RSTREAM" webtty identity keyring create --file "$TMP_DIR/$profile.keys" --valid-for 1h --signing "$signer" --encryption webtty-xwing-hpke-v1 >/dev/null
+    "$RSTREAM" webtty identity keyring public --file "$TMP_DIR/$profile.keys" >"$TMP_DIR/$profile.keys.pub"
+  done
+  python3 - "$TMP_DIR" <<'PYCLIENTS'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+clients = [
+    {"keyring": json.loads((root / (name + ".keys.pub")).read_text()), "authentication": policy}
+    for name, policy in [("client", "preferred"), ("composite", "required"), ("classical", "disabled")]
+]
+(root / "clients.json").write_text(json.dumps(clients))
+PYCLIENTS
+  authority=$(node "$ROOT/test/e2e/webtty-session-approval.mjs" "$JS_ROOT" "$TMP_DIR")
+  mixed_clients() {
+    local address=$1 first second rc=0
+    go_exec_text hybrid --url "ws://$address" --keyring "$TMP_DIR/composite.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf hybrid" &
+    first=$!
+    cpp_client_text classical --uri="$address" --transport=websocket --keyring="$TMP_DIR/classical.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" -I -T -- /bin/sh -c "printf classical" &
+    second=$!
+    wait "$first" || rc=1
+    wait "$second" || rc=1
+    return "$rc"
+  }
+  for native in go cpp; do
+    ring_addr="127.0.0.1:$(reserve_port)"
+    if [ "$native" = go ]; then
+      start_go_server "negotiation-go" --listen "$ring_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/clients.json"
+    else
+      start_cpp_server "negotiation-cpp" --uri="$ring_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/clients.json"
+    fi
+    approval_addr="127.0.0.1:$(reserve_port)"
+    if [ "$native" = go ]; then
+      start_go_server "approval-go" --listen "$approval_addr" --allow-unauthenticated --keyring "$TMP_DIR/server.keys" --authorized-client-keyring "$TMP_DIR/session.json" --key-exchange required --session-authority "$authority"
+    else
+      start_cpp_server "approval-cpp" --uri="$approval_addr" --transport=websocket --allow-unauthenticated --keyring="$TMP_DIR/server.keys" --authorized-client-keyring="$TMP_DIR/session.json" --key-exchange=required --session-authority="$authority"
+    fi
+    wait_tcp "$approval_addr"
+    run_case "session-approval/$native-server/ws/xwing" go_exec_text approved --url "ws://$approval_addr" --keyring "$TMP_DIR/classical.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" -- /bin/sh -c "printf approved"
+    wait_tcp "$ring_addr"
+    run_case "mixed-clients/$native-server/ws/same-identity" mixed_clients "$ring_addr"
+    for suite in 4 7 3 5 8 1 6 9 2; do
+      run_case "go-client/$native-server/ws/suite-$suite" go_exec_text "go-$suite" --url "ws://$ring_addr" --keyring "$TMP_DIR/client.keys" --known-server-keyring "$TMP_DIR/server.keys.pub" --crypto-suites "$suite" -- /bin/sh -c "printf go-$suite"
+      run_case "cpp-client/$native-server/ws/suite-$suite" cpp_client_text "cpp-$suite" --uri="$ring_addr" --transport=websocket --keyring="$TMP_DIR/client.keys" --known-server-keyring="$TMP_DIR/server.keys.pub" --crypto-suites="$suite" -I -T -- /bin/sh -c "printf cpp-$suite"
+      run_case "js-client/$native-server/ws/suite-$suite" env WEBTTY_RUNTIME_E2E_URL="ws://$ring_addr" WEBTTY_RUNTIME_E2E_KEYRING="$TMP_DIR/client.keys" WEBTTY_RUNTIME_E2E_CLIENT_PUBLIC="$TMP_DIR/client.keys.pub" WEBTTY_RUNTIME_E2E_SERVER_PUBLIC="$TMP_DIR/server.keys.pub" WEBTTY_RUNTIME_E2E_SUITE="$suite" npm --prefix "$JS_ROOT/packages/webtty" run test:runtime
+    done
+  done
 
   cpp_e2e_port=$(reserve_port)
   cpp_e2e_addr="127.0.0.1:$cpp_e2e_port"
@@ -660,7 +723,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-cpp",
         "key_id": identity["encryption_key_id"],
@@ -682,7 +745,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     identity = json.load(stream)
 payload = {
     "version": 1,
-    "crypto_suite": "webtty-e2e-x25519-hpke-aes-256-gcm-v1",
+    "crypto_suite": "webtty-e2e-xwing-hpke-aes-256-gcm-v1",
     "known_servers": [{
         "name": "go-for-cpp",
         "key_id": identity["encryption_key_id"],

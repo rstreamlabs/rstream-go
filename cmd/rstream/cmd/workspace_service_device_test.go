@@ -146,7 +146,7 @@ func TestWorkspaceServiceDeviceEnrollmentSourceIsolation(t *testing.T) {
 	}
 	firstPath := first["device_file"].(string)
 	firstDevice, err := loadWorkspaceDeviceFile(firstPath)
-	if err != nil || firstDevice.Version != workspaceServiceDeviceFileVersion || firstDevice.CredentialID != "credential-a" {
+	if err != nil || firstDevice.Version != workspaceHybridServiceVersion || firstDevice.CredentialID != "credential-a" {
 		t.Fatalf("persisted service owner: %+v, %v", firstDevice, err)
 	}
 	mu.Lock()

@@ -176,7 +176,7 @@ same workspace, project and server. Engine authorization for
 `RSTREAM_WEBTTY_CLIENT_CREDENTIAL_FILE` to the prepared files when
 exporting an encrypted recording.
 
-For FIPS, prepare a P-256-compatible identity and use a published
+For FIPS, prepare a `fips-compatible` identity and use a published
 WebTransport server. For certificate access, start it with
 `--transport webtransport --mtls`. Keep discovery enabled on the client so
 it can obtain the published endpoint.

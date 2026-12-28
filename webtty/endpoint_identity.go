@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	p384FileSuffix                         = "-ecdsa-p384-sha384-v1"
+	compositeFileSuffix                    = "-mldsa65-ecdsa-p384-sha512-v1"
 	WebTTYEndpointIdentityFileVersion      = 1
 	WebTTYEndpointIdentityCryptoSuite      = "webtty-endpoint-x25519-ecdsa-p256-v1"
 	WebTTYEndpointIdentityXWingCryptoSuite = "webtty-endpoint-xwing-ecdsa-p256-v1"
@@ -54,22 +56,42 @@ type WebTTYEndpointIdentityFile struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 
-func GenerateWebTTYEndpointIdentity() (*WebTTYEndpointIdentity, error) {
-	return GenerateWebTTYEndpointIdentityForSuite(defaultE2EKeyEnvelopeSuite())
+// DefaultEndpointSuite is the preference for a new endpoint in this build.
+// Stored identities keep the suites recorded at enrollment.
+func DefaultEndpointSuite() CryptoSuite {
+	if compositeAvailable {
+		suite, _ := lookupCryptoSuite(CryptoSuiteXWingComposite)
+		return suite
+	}
+	suite, _ := lookupCryptoSuite(CryptoSuiteP256P384)
+	return suite
 }
 
-// GenerateWebTTYEndpointIdentityForSuite creates an endpoint identity for an
-// explicit E2E suite. It lets standard builds interoperate with FIPS peers.
+func GenerateWebTTYEndpointIdentity() (*WebTTYEndpointIdentity, error) {
+	return GenerateEndpoint(DefaultEndpointSuite().ID)
+}
+
+// GenerateWebTTYEndpointIdentityForSuite pairs an explicit key envelope with
+// ECDSA P-256 for compatibility. Use GenerateEndpoint to choose the signature.
 func GenerateWebTTYEndpointIdentityForSuite(suite KeyEnvelopeSuite) (*WebTTYEndpointIdentity, error) {
+	return generateEndpoint(suite, SignatureSuiteECDSAP256SHA256)
+}
+
+// GenerateEndpoint creates keys for an explicitly selected catalogue entry.
+func GenerateEndpoint(id CryptoSuiteID) (*WebTTYEndpointIdentity, error) {
+	suite, err := SelectCryptoSuite([]CryptoSuiteID{id}, []CryptoSuiteID{id})
+	if err != nil {
+		return nil, err
+	}
+	return generateEndpoint(suite.KeyEnvelope, suite.Signature)
+}
+
+func generateEndpoint(suite KeyEnvelopeSuite, signature SignatureSuite) (*WebTTYEndpointIdentity, error) {
 	encryption, err := GenerateE2EIdentityForSuite(suite)
 	if err != nil {
 		return nil, err
 	}
-	signingPrivateKey, err := GenerateWebTTYSigningKey()
-	if err != nil {
-		return nil, err
-	}
-	signing, err := webTTYSigningIdentityFromPrivateKey(signingPrivateKey)
+	signing, err := GenerateSigningIdentity(signature)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +122,11 @@ func EncodeWebTTYEndpointIdentityJSON(identity WebTTYEndpointIdentity) ([]byte, 
 	cryptoSuite, err := webTTYEndpointIdentityCryptoSuiteForKeyEnvelopeSuite(identity.Encryption.KeyEnvelopeSuite)
 	if err != nil {
 		return nil, err
+	}
+	if suite, _ := SigningSuite(identity.Signing.PublicKey); suite == SignatureSuiteECDSAP384SHA384 {
+		cryptoSuite = strings.TrimSuffix(cryptoSuite, "-ecdsa-p256-v1") + p384FileSuffix
+	} else if suite == SignatureSuiteMLDSA65ECDSAP384SHA512 {
+		cryptoSuite = strings.TrimSuffix(cryptoSuite, "-ecdsa-p256-v1") + compositeFileSuffix
 	}
 	doc := WebTTYEndpointIdentityFile{
 		Version:              WebTTYEndpointIdentityFileVersion,
@@ -132,7 +159,16 @@ func DecodeWebTTYEndpointIdentityJSON(data []byte) (*WebTTYEndpointIdentity, err
 	if doc.Version != WebTTYEndpointIdentityFileVersion {
 		return nil, fmt.Errorf("unsupported WebTTY endpoint identity version %d", doc.Version)
 	}
-	suite, err := webTTYEndpointIdentityKeyEnvelopeSuite(doc.CryptoSuite)
+	fileSuite := doc.CryptoSuite
+	signature := SignatureSuiteECDSAP256SHA256
+	if strings.HasSuffix(fileSuite, p384FileSuffix) {
+		signature = SignatureSuiteECDSAP384SHA384
+		fileSuite = strings.TrimSuffix(fileSuite, p384FileSuffix) + "-ecdsa-p256-v1"
+	} else if strings.HasSuffix(fileSuite, compositeFileSuffix) {
+		signature = SignatureSuiteMLDSA65ECDSAP384SHA512
+		fileSuite = strings.TrimSuffix(fileSuite, compositeFileSuffix) + "-ecdsa-p256-v1"
+	}
+	suite, err := webTTYEndpointIdentityKeyEnvelopeSuite(fileSuite)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +191,7 @@ func DecodeWebTTYEndpointIdentityJSON(data []byte) (*WebTTYEndpointIdentity, err
 	if err != nil {
 		return nil, err
 	}
-	signing, err := webTTYSigningIdentityFromPrivateKeyDER(signingPrivateKey)
+	signing, err := signingIdentityFromKey(signingPrivateKey, signature)
 	if err != nil {
 		return nil, err
 	}
@@ -193,16 +229,25 @@ func LoadWebTTYEndpointIdentityFile(path string) (*WebTTYEndpointIdentity, error
 // LoadOrCreateWebTTYEndpointIdentityFile preserves an existing profile-approved
 // identity or creates one using the current profile's default suite.
 func LoadOrCreateWebTTYEndpointIdentityFile(path string) (*WebTTYEndpointIdentity, error) {
-	return loadOrCreateWebTTYEndpointIdentityFile(path, defaultE2EKeyEnvelopeSuite(), false)
+	return loadOrCreateWebTTYEndpointIdentityFile(path, DefaultEndpointSuite().KeyEnvelope, 0, false)
 }
 
 // LoadOrCreateWebTTYEndpointIdentityFileForSuite creates an identity for the
 // requested suite or verifies that an existing identity uses it.
 func LoadOrCreateWebTTYEndpointIdentityFileForSuite(path string, suite KeyEnvelopeSuite) (*WebTTYEndpointIdentity, error) {
-	return loadOrCreateWebTTYEndpointIdentityFile(path, suite, true)
+	return loadOrCreateWebTTYEndpointIdentityFile(path, suite, 0, true)
 }
 
-func loadOrCreateWebTTYEndpointIdentityFile(path string, suite KeyEnvelopeSuite, requireSuite bool) (*WebTTYEndpointIdentity, error) {
+// LoadOrCreateEndpointFile requires both algorithms to match an existing identity.
+// It never replaces existing keys or changes a key's algorithm.
+func LoadOrCreateEndpointFile(path string, suite KeyEnvelopeSuite, signature SignatureSuite) (*WebTTYEndpointIdentity, error) {
+	if !supportedSignatureSuite(signature) {
+		return nil, errSigningSuite
+	}
+	return loadOrCreateWebTTYEndpointIdentityFile(path, suite, signature, true)
+}
+
+func loadOrCreateWebTTYEndpointIdentityFile(path string, suite KeyEnvelopeSuite, signature SignatureSuite, requireSuite bool) (*WebTTYEndpointIdentity, error) {
 	if err := validateProfileKeyEnvelopeSuite(suite); err != nil {
 		return nil, err
 	}
@@ -228,12 +273,23 @@ func loadOrCreateWebTTYEndpointIdentityFile(path string, suite KeyEnvelopeSuite,
 		if requireSuite && identity.Encryption.KeyEnvelopeSuite != suite {
 			return nil, fmt.Errorf("WebTTY endpoint identity %s uses key envelope suite %d, requested %d", path, identity.Encryption.KeyEnvelopeSuite, suite)
 		}
+		if signature != 0 {
+			if actual, err := SigningSuite(identity.Signing.PublicKey); err != nil || actual != signature {
+				return nil, fmt.Errorf("WebTTY endpoint identity %s does not match the requested signature suite", path)
+			}
+		}
 		return identity, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	identity, err = GenerateWebTTYEndpointIdentityForSuite(suite)
+	if signature == 0 {
+		signature = SignatureSuiteECDSAP256SHA256
+		if !requireSuite {
+			signature = DefaultEndpointSuite().Signature
+		}
+	}
+	identity, err = generateEndpoint(suite, signature)
 	if err != nil {
 		return nil, err
 	}
@@ -324,6 +380,9 @@ func webTTYSigningIdentityFromPrivateKeyDER(privateDER []byte) (*WebTTYSigningId
 }
 
 func validateWebTTYSigningIdentity(identity WebTTYSigningIdentity) error {
+	if len(identity.PublicKey) == compositePublicSize {
+		return validateCompositePair(identity)
+	}
 	privateKey, err := ParseWebTTYSigningPrivateKey(identity.PrivateKey)
 	if err != nil {
 		return err

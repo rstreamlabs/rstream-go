@@ -84,7 +84,7 @@ func ParseAuthorizedClientSigningKey(value string) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := ParseWebTTYSigningPublicKey(publicKey); err != nil {
+	if _, err := SigningSuite(publicKey); err != nil {
 		return nil, nil, fmt.Errorf("authorized WebTTY client signing public key is invalid: %w", err)
 	}
 	keyID := WebTTYSigningKeyID(publicKey)

@@ -486,7 +486,7 @@ func TestServeWebTransportWebTTYGracefulShutdownDeliversProtocolClose(t *testing
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("p384")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)
@@ -497,12 +497,14 @@ func TestServeWebTransportWebTTYGracefulShutdownDeliversProtocolClose(t *testing
 	go func() {
 		errCh <- serveWebTransportWebTTYOnPacketConn(ctx, packetConn, handler, nil, true, nil, closeDeadline, tlsConfig, false, slog.Default(), &webTTYGenerationGroup{}, nil, nil)
 	}()
+	roots := x509.NewCertPool()
+	roots.AddCert(tlsConfig.Certificates[0].Leaf)
 	clientOpenDeadline := 3 * time.Second
 	clientCloseDeadline := time.Second
 	session, err := webtty.OpenClientSession(t.Context(), &webtty.SessionConfig{
 		URL:           "https://" + packetConn.LocalAddr().String() + "/",
 		Transport:     webtty.WebTTYTransportWebTransport,
-		TLSConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSConfig:     &tls.Config{RootCAs: roots, ServerName: "rstream-webtty-internal", MinVersion: tls.VersionTLS13},
 		CmdArgs:       []string{os.Args[0], "-test.run=^TestCmdWebTTYInterruptHelperProcess$"},
 		EnvVars:       []string{"RSTREAM_CMD_WEBTTY_TEST_INTERRUPT_HELPER=1", "GOCOVERDIR=" + t.TempDir()},
 		OpenDeadline:  &clientOpenDeadline,
@@ -548,7 +550,7 @@ func TestServeWebTransportWebTTYPTYShutdownDoesNotWaitForDeadline(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("rsa3072")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)
@@ -745,7 +747,7 @@ func TestServeWebTransportWebTTYDrainsEstablishedSessionAfterControlFailure(t *t
 	if err != nil {
 		t.Fatalf("ListenPacket() error = %v", err)
 	}
-	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig()
+	tlsConfig, err := generateWebTTYInternalWebTransportTLSConfig("rsa3072")
 	if err != nil {
 		_ = packetConn.Close()
 		t.Fatalf("generateWebTTYInternalWebTransportTLSConfig() error = %v", err)
@@ -2200,7 +2202,7 @@ func TestApplyWebTTYRuntimeSecurityLabels(t *testing.T) {
 }
 
 func TestApplyWebTTYServerAdmissionLabelSignsRegisteredPlainServer(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -2593,10 +2595,26 @@ func TestWebTTYExplicitAuthorizedClientSourceConfigured(t *testing.T) {
 	}
 }
 
+func TestWebTTYAuthorizedClientKeyringRejectsConflictingSources(t *testing.T) {
+	cmd := newTestWebTTYServerCommand()
+	if err := cmd.Flags().Set("authorized-client-keyring", "client.pub.json"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(webTTYAuthorizedClientKeysEnv, "")
+	t.Setenv(webTTYAuthorizedClientsFileEnv, "other.json")
+	if _, err := webTTYAuthorizedClientSigningKeyResolver(cmd, nil, true, nil, webtty.CryptoPolicy{}); err == nil || !strings.Contains(err.Error(), "another authorization source") {
+		t.Fatalf("expected conflicting authorization sources, got %v", err)
+	}
+	t.Setenv(webTTYAuthorizedClientsFileEnv, "")
+	if _, err := webTTYAuthorizedClientSigningKeyResolver(cmd, &webTTYServerEnrollmentFile{}, true, nil, webtty.CryptoPolicy{}); err == nil || !strings.Contains(err.Error(), "unregistered") {
+		t.Fatalf("expected registration conflict, got %v", err)
+	}
+}
+
 func TestWebTTYAuthorizedClientSigningKeyResolverIsDisabledForWorkspaceManaged(t *testing.T) {
 	cmd := newTestWebTTYServerCommand()
 	enrollment := &webTTYServerEnrollmentFile{EncryptionPolicy: webTTYServerEncryptionPolicyWorkspaceManaged}
-	resolver, err := webTTYAuthorizedClientSigningKeyResolver(cmd, enrollment, true)
+	resolver, err := webTTYAuthorizedClientSigningKeyResolver(cmd, enrollment, true, nil, webtty.CryptoPolicy{})
 	if err != nil {
 		t.Fatalf("webTTYAuthorizedClientSigningKeyResolver() error = %v", err)
 	}
@@ -2673,7 +2691,7 @@ func TestWebTTYServerPayloadCryptoResolverCreatesDefaultIdentityWhenRequested(t 
 func TestWebTTYServerPayloadCryptoResolverInfersRequiredFromRegisteredEnrollment(t *testing.T) {
 	cmd := newTestWebTTYServerCommand()
 	identityPath := filepath.Join(t.TempDir(), "identity.json")
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -2849,7 +2867,7 @@ func TestWebTTYClientCryptoRequiresAssociatedIdentityForClientProof(t *testing.T
 	}
 	doc := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(identity.Encryption.KeyID),
@@ -3151,7 +3169,7 @@ func TestWebTTYClientCryptoLoadsScopedKnownServerIdentity(t *testing.T) {
 	}
 	doc := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(identity.Encryption.KeyID),
@@ -3210,7 +3228,7 @@ func TestWebTTYClientCryptoUsesNamedKnownServer(t *testing.T) {
 	}
 	doc := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{
 			{
 				Name:             "other-shell",
@@ -3259,7 +3277,7 @@ func TestWebTTYClientCryptoUsesNamedKnownServer(t *testing.T) {
 }
 
 func TestWebTTYClientCryptoDoesNotUseUnrelatedKnownServerForRequiredScope(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -3286,11 +3304,11 @@ func TestWebTTYClientCryptoDoesNotUseUnrelatedKnownServerForRequiredScope(t *tes
 }
 
 func TestWebTTYClientCryptoRejectsScopedKnownServerHostKeyMismatch(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
-	advertisedIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	advertisedIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity(advertised) error = %v", err)
 	}
@@ -3318,7 +3336,7 @@ func TestWebTTYClientCryptoRejectsScopedKnownServerHostKeyMismatch(t *testing.T)
 }
 
 func TestWebTTYClientCryptoRejectsConflictingScopedClientIdentities(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -3354,7 +3372,7 @@ func TestWebTTYClientCryptoRejectsConflictingScopedClientIdentities(t *testing.T
 }
 
 func TestWebTTYClientCryptoReportsMissingAssociatedIdentityWithRecoveryCommand(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -3388,7 +3406,7 @@ func TestWebTTYClientCryptoReportsMissingAssociatedIdentityWithRecoveryCommand(t
 }
 
 func TestWebTTYKnownServerNameForScopeRejectsAmbiguousHostKeyMatches(t *testing.T) {
-	identity, err := webtty.GenerateWebTTYEndpointIdentity()
+	identity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -3897,7 +3915,7 @@ func TestWebTTYClientCryptoPreservesKnownServerClientIdentityWithRegisteredRunti
 	}
 	doc := webtty.KnownServerKeysFile{
 		Version:     webtty.E2EIdentityFileVersion,
-		CryptoSuite: webtty.E2EKeyFileCryptoSuite,
+		CryptoSuite: webtty.E2EXWingKeyFileCryptoSuite,
 		KnownServers: []webtty.KnownServerKeyEntry{{
 			Name:             "prod-shell",
 			KeyID:            webtty.EncodeE2EKeyMaterial(identity.Encryption.KeyID),
@@ -3983,7 +4001,7 @@ func TestWebTTYClientPayloadCryptoResolvesWorkspaceManagedServer(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P256)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -4103,7 +4121,7 @@ func TestWebTTYClientOpensWorkspaceManagedE2ERuntime(t *testing.T) {
 	keysetPrivate, _, keysetBundle, envelope := testWorkspaceKeyEnvelopeForDevice(t, device, "keyset-1")
 	device.DeviceEnvelope = &envelope
 	writeTestWorkspaceDeviceWithWebTTYIdentity(t, device, material.webttyIdentity)
-	serverIdentity, err := webtty.GenerateWebTTYEndpointIdentity()
+	serverIdentity, err := webtty.GenerateEndpoint(webtty.CryptoSuiteX25519P384)
 	if err != nil {
 		t.Fatalf("GenerateWebTTYEndpointIdentity() error = %v", err)
 	}
@@ -4231,11 +4249,11 @@ func TestWebTTYServerCommandAcceptsWorkspaceManagedDeviceCredential(t *testing.T
 	serverID := "server-command-runtime"
 	serverIdentityPath := filepath.Join(serverHome, ".rstream", "webtty", "identities", serverID+".identity.json")
 	serverEnrollmentPath := filepath.Join(serverHome, ".rstream", "webtty", "enrollments", serverID+".yaml")
-	serverIdentity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFile(serverIdentityPath)
+	serverIdentity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFileForSuite(serverIdentityPath, webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM)
 	if err != nil {
 		t.Fatalf("LoadOrCreateWebTTYEndpointIdentityFile() error = %v", err)
 	}
-	material, err := generateWorkspaceDeviceMaterial(workspaceID, workspaceDeviceKindCLI, "Local CLI")
+	material, err := generateWorkspaceDeviceForSuite(workspaceID, workspaceDeviceKindCLI, "Local CLI", webtty.KeyEnvelopeSuiteHPKEX25519HKDFSHA256AES256GCM, webtty.SignatureSuiteECDSAP256SHA256)
 	if err != nil {
 		t.Fatalf("generateWorkspaceDeviceMaterial() error = %v", err)
 	}

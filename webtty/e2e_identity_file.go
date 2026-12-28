@@ -307,7 +307,7 @@ func ParseKnownServerEndpointIdentity(value string) (WebTTYEndpointIdentityPubli
 	if err != nil {
 		return WebTTYEndpointIdentityPublic{}, err
 	}
-	if _, err := ParseWebTTYSigningPublicKey(signingPublicKey); err != nil {
+	if _, err := SigningSuite(signingPublicKey); err != nil {
 		return WebTTYEndpointIdentityPublic{}, fmt.Errorf("known WebTTY server signing public key is invalid: %w", err)
 	}
 	expectedSigningKeyID := WebTTYSigningKeyID(signingPublicKey)
@@ -940,7 +940,7 @@ func knownServerEndpointIdentityFromEntry(entry KnownServerKeyEntry) (WebTTYEndp
 	if err != nil {
 		return WebTTYEndpointIdentityPublic{}, false, err
 	}
-	if _, err := ParseWebTTYSigningPublicKey(signingPublicKey); err != nil {
+	if _, err := SigningSuite(signingPublicKey); err != nil {
 		return WebTTYEndpointIdentityPublic{}, false, fmt.Errorf("known WebTTY server signing public key is invalid: %w", err)
 	}
 	expectedSigningKeyID := WebTTYSigningKeyID(signingPublicKey)

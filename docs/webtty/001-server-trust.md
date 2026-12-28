@@ -26,9 +26,19 @@ Choose the same encryption profile on both hosts. In this walkthrough,
 replay. The server and operator each receive a separate envelope. The
 operator authenticates with a separate signing key.
 
-The commands below use the standard CLI's X25519 default. For experimental
-X-Wing support, add `--crypto-profile hybrid` to **both** `identity create`
-commands. Both hosts need a compatible standard build.
+A new standard identity uses X-Wing to protect the session key and a
+composite signing key for authentication. Each endpoint verifies both
+ML-DSA-65 and ECDSA P-384 before the server starts the command. Creating
+an identity under an existing name preserves its keys.
+
+To keep X-Wing with a classical signature, use `--crypto-profile hybrid
+--signature ecdsa-p384-sha384`. The `classical` profile pairs X25519 with
+ECDSA P-384. For older peers that require ECDSA P-256, specify
+`--signature ecdsa-p256-sha256` with the matching profile on both hosts.
+
+Check both algorithms with `rstream webtty identity show --name <name>`.
+If you specify a profile or signature when opening an existing identity,
+the requested combination must match its keys.
 
 On the server host, create its identity and print only the public endpoint value:
 
@@ -132,8 +142,25 @@ Approve the displayed verification code from a trusted browser, then check the d
 rstream workspace device status
 ```
 
-FIPS builds create the workspace-device WebTTY subidentity with P-256 by
-default. To replace a legacy device from a standard CLI, use
+Choose the profile that matches the active Workspace Protection keyset.
+Standard builds enroll new devices with `--crypto-profile hybrid` by default.
+These devices use separate X-Wing keys for workspace envelopes and WebTTY
+sessions. Their signatures combine ML-DSA-65 and ECDSA P-384. For a workspace
+with an existing P-256 keyset and X25519 WebTTY endpoints, use
+`rstream workspace device enroll --crypto-profile classical`. New classical
+devices sign with ECDSA P-384. Add `--signature ecdsa-p256-sha256` if an
+existing WebTTY server requires that curve.
+
+Enrollment reuses a matching device. To replace it, run
+`rstream workspace device rotate`. The replacement keeps the current
+profile and signing algorithm unless you specify a profile or signature.
+Verify the new code on an approved browser and run
+`rstream workspace device status` to complete rotation.
+Keep the keys needed to replay earlier recordings. Replacing a device does
+not re-encrypt recordings or change the workspace keyset.
+
+FIPS builds use P-256 for WebTTY key agreement and ECDSA P-384 for
+signatures on new devices. To replace a legacy device from a standard CLI, use
 `rstream workspace device rotate --crypto-profile=fips-compatible`, approve the
 replacement, and refresh its status before opening the terminal.
 
@@ -143,7 +170,10 @@ scripts or machines that intentionally do not have an active project context.
 
 The default device kind is `cli`. Use `--kind agent` for an automation runtime
 that acts on behalf of a workspace user, and `--kind service` for a
-non-interactive daemon or service-account recipient. Browsers are trusted from
+non-interactive daemon or service-account recipient. A device owned by a
+workspace token can receive a WebTTY session grant. It never receives the
+workspace private key bundle. Use a user-owned trusted device to approve
+server trust. Browsers are trusted from
 the workspace protection page, not with this command.
 
 After approval, the CLI resolves protection from the selected server and
@@ -256,6 +286,249 @@ rstream webtty known-server add prod-shell \
   --key '<server-public-endpoint-identity>' --client-identity operator-device
 rstream webtty exec --url rstrm://prod-shell --e2e -- whoami
 ```
+
+## Versioned endpoint keys
+
+Use a keyring when an application needs multiple encryption keys or
+retains recordings across rotations. Store it separately from the named
+identity directory. The private file contains the current signer and
+decryption keys for every retained generation. Protect its backups with
+the same access controls.
+
+To preserve the identifiers of an existing endpoint, import its private
+identity into a **new** file. The original file stays unchanged. Set the
+validity to your renewal interval and record the printed fingerprint.
+
+```sh
+rstream webtty identity keyring import \
+  --source "$HOME/.rstream/webtty/identities/dev-shell.identity.json" \
+  --file "$HOME/.rstream/webtty/keys/dev-shell.json" --valid-for 8760h
+```
+
+An application enrolling this endpoint can read the public history with
+`identity keyring public --file <path>`. Verify its fingerprint with the
+owner over a trusted channel. A valid signature alone cannot establish
+who owns a previously unknown identity.
+
+Rotate before the current generation expires. Use the fingerprint from
+the trusted record for `--expect`. The following example equips a standard
+build with an X-Wing key and a separate X25519 key.
+
+```sh
+rstream webtty identity keyring rotate \
+  --file "$HOME/.rstream/webtty/keys/dev-shell.json" \
+  --expect "$trusted_fingerprint" --valid-for 8760h \
+  --encryption webtty-xwing-hpke-v1,webtty-x25519-hpke-v1
+```
+
+For a fresh enrollment, use `create` with the same options except
+`--expect`. To end an enrollment, use `revoke --file <path> --expect
+<current-fingerprint>`. Deliver the updated public history to each
+verifier. The [Go keyring API](../../webtty/README.md#identity-history-and-recording-access)
+checks continuity. A local file change cannot revoke a remote permission,
+remove an old trust entry or erase a previously delivered decryption key.
+
+Use `--signing mldsa65-ecdsa-p384-sha512,ecdsa-p384-sha384` on `keyring
+create` or `keyring rotate` to include a separate compatibility key.
+Only the primary signer can authorize a rotation or revocation. Omitting
+`--signing` on rotation preserves the choice of algorithms and creates
+fresh signing keys.
+
+### Change one key
+
+Use the current fingerprint for each change and record the next one.
+The following example adds an independent ECDSA P-384 session key to a
+WebTTY keyring with a composite primary. The remaining keys keep their original
+expiry date.
+
+```sh
+rstream webtty identity keyring add-signer --file server.json \
+  --expect "$trusted_fingerprint"
+```
+
+To support older clients as well, run `add-signer` again with
+`--signature ecdsa-p256-sha256` and the new fingerprint. Confirm that
+each verifier can read the updated history before distributing it.
+
+Read key IDs from the latest generation in the public history. Use the
+same `--file` and `--expect` flags with the following operations.
+
+| Operation | Effect |
+| --- | --- |
+| `add-recipient --encryption webtty-x25519-hpke-v1` | Add a separate X25519 recipient when legacy clients require it. |
+| `rotate-key --key-id <id>` | Replace one active key. Retain the old decryption key for authorized recordings. |
+| `revoke-key --key-id <id>` | Remove the session signer or purge a recipient, including its historical secrets in this file. |
+
+Before purging a recipient, check which recordings would lose their last
+decryption key. Rotate the last recipient before purging its old ID.
+Rotate the primary signer to replace it. If the primary is lost, expired
+or compromised, establish trust again through a fresh enrollment.
+
+### Install a public update
+
+Export the new public history and deliver it to each verifier. On the
+verifying host, start with the fingerprint stored at the last approval.
+The following command verifies the signatures and continuity before it
+replaces the public file.
+
+```sh
+rstream webtty identity keyring accept --file server.pub.json \
+  --source next.pub.json --expect "$trusted_fingerprint"
+```
+
+Reload the file on every verifier. Protect the file and its recorded
+fingerprint against rollback when restoring backups. Changing the primary
+signature algorithm requires a new approval through the trusted enrollment
+channel. Upgrade all readers before issuing selective revisions. Older
+readers reject histories that carry keys forward or mark a key revoked.
+
+## Negotiated sessions
+
+A named identity pins one pair of algorithms. To select a suite per
+session, provision both endpoints with keyrings and verify their public
+histories. Keep the private file on its owner’s host. For example, with
+a server listening on loopback and an operator on the same host, start
+the server with a private file named `token` containing a shared HTTP bearer token.
+
+```sh
+rstream webtty server --listen 127.0.0.1:8080 --e2e --auth-token-file ./token \
+  --keyring server.json --authorized-client-keyring operator.pub.json \
+  --key-exchange required
+```
+
+Open a session with the operator’s private keyring and the verified
+server history. Supply the transport credentials as usual.
+
+```sh
+rstream webtty exec --url ws://127.0.0.1:8080 --auth-token-file ./token \
+  --keyring operator.json --known-server-keyring server.pub.json \
+  --authentication required -- whoami
+```
+
+Each side can set `--key-exchange` and `--authentication` independently.
+`preferred` prioritizes eligible hybrid options. `required` excludes
+classical-only options on that axis. `disabled` excludes hybrid options
+on that axis. Here the server requires hybrid key establishment and the
+operator requires hybrid authentication. Only suite 4 satisfies both.
+
+| `--crypto-suites` ID | Key establishment | Mutual authentication |
+| --- | --- | --- |
+| 1 | X25519 | ECDSA P-256 |
+| 2 | P-256 | ECDSA P-256 |
+| 3 | X-Wing | ECDSA P-256 |
+| 4 | X-Wing | ML-DSA-65 and ECDSA P-384 |
+| 5 | X25519 | ML-DSA-65 and ECDSA P-384 |
+| 6 | P-256 | ML-DSA-65 and ECDSA P-384 |
+| 7 | X-Wing | ECDSA P-384 |
+| 8 | X25519 | ECDSA P-384 |
+| 9 | P-256 | ECDSA P-384 |
+
+Use `--crypto-suites 4,7` to require X-Wing and allow composite or ECDSA
+P-384 signatures. Both peers verify the offers and
+selection before command execution. A failed handshake ends the attempt.
+Updating a public history requires reloading it on the verifying host.
+
+### Approve multiple clients
+
+`--authorized-client-keyring` accepts a single public keyring or a JSON
+array of up to 64 approvals in the same file. Each array entry has a
+`keyring` containing the verified public document and an `authentication`
+rule. For example, combine two independently verified public files with
+`jq` before starting the server.
+
+```sh
+jq -s '[{keyring: .[0], authentication: "required"},
+        {keyring: .[1], authentication: "disabled"}]' \
+  operator.pub.json compatibility.pub.json > clients.json
+```
+
+The first identity must use composite signatures. The second can use
+only its classical ECDSA keys. Use `preferred` to allow either method
+for the same identity. A server-wide requirement still applies to every
+client. Use `--key-exchange required` to require X-Wing for both sessions.
+
+Protect the approval file against modification. The server rejects duplicate
+identities, shared signing keys and inactive approvals at startup. Expiry is
+checked again at admission. After a key change, rebuild the list from
+verified histories and reload the server.
+
+### Time-limited session approvals
+
+For an unregistered WebTTY server, a trusted hybrid workspace device can
+approve a separate X-Wing client with a classical signature for a short
+admission window. The server operator must opt in and independently pin the workspace
+signing key ID. This client receives no workspace key bundle and cannot use
+the approval to manage devices or perform recovery. Registered servers keep
+their existing enrollment and authorization requirements.
+
+On the approving device, verify both public history fingerprints through
+a trusted channel. Use a dedicated client history with only suite 7
+(ECDSA P-384) or only suite 3 (ECDSA P-256). The server needs X-Wing,
+a composite primary and an independent signer on the client's curve.
+
+```sh
+rstream webtty identity keyring approve-session \
+  --workspace-id "$workspace_id" --valid-for 5m \
+  --server server.pub.json --server-fingerprint "$server_fingerprint" \
+  --client client.pub.json --client-fingerprint "$client_fingerprint" \
+  > session.json
+```
+
+The command checks the device's current workspace status before signing.
+It prints the signing key ID on standard error. Compare it with the
+independently trusted ID before starting the server. Keep the approved
+file on the server, separate from permanent client authorizations.
+
+```sh
+rstream webtty server --listen 127.0.0.1:8080 --auth-token-file ./token \
+  --keyring server.json --authorized-client-keyring session.json \
+  --session-authority "$workspace_signing_key_id" --key-exchange required
+```
+
+The approving device must receive its current key envelope from the
+workspace. A cached envelope alone cannot authorize a session.
+
+The signed approval binds both revisions and the exact client suite.
+It lasts five minutes by default and at most fifteen minutes. The server checks expiry at each
+admission. To withdraw access earlier, stop the dedicated listener and
+remove the approval. Offline approval does not track later workspace
+revocations. Expiry alone does not close a running session. Use registered
+workspace-managed servers when current workspace membership must be checked
+at admission.
+
+### Identity and suite selection
+
+Pin the identity ID and the fingerprint of its initial public history
+through a trusted channel. The ID stays fixed when keys change. The
+fingerprint identifies one signed revision. Keep the latest accepted
+revision for each identity and purpose. A valid signature alone cannot
+establish that a newly received history is current.
+
+The primary signing key authorizes changes to the history. A composite
+primary can authorize up to two independent ECDSA session keys, one per
+curve. Neither can change the history. Both peers verify the whole
+history, including composite signatures, even when a session uses ECDSA
+alone.
+
+Each peer offers complete suites supported by its active keys, runtime
+and policy. The client also checks the server pin and every recipient.
+The following table gives the eligible suite IDs in preference order
+when all nine suites are available. Within a pair in parentheses, the
+server order decides. Each additional restriction removes candidates.
+An empty intersection stops the connection.
+
+| Key exchange | Authentication preferred | Authentication required | Authentication disabled |
+| --- | --- | --- | --- |
+| Preferred | 4, 7, 3, (5, 6), (8, 9), (1, 2) | 4, (5, 6) | 7, 3, (8, 9), (1, 2) |
+| Required | 4, 7, 3 | 4 | 7, 3 |
+| Disabled | (5, 6), (8, 9), (1, 2) | (5, 6) | (8, 9), (1, 2) |
+
+A server with X-Wing, a composite primary and an independent P-384
+signer offers 4 and 7. A client with a composite signing key and X-Wing
+can select 4. A client with ECDSA P-384 and X-Wing can select 7 if
+permitted. Both sessions use
+the same server identity. Requiring hybrid authentication excludes the
+second client. An invalid proof ends the handshake for either suite.
 
 ## Local trust files
 

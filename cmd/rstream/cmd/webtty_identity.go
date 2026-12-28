@@ -120,7 +120,8 @@ var webttyKnownServerRemoveCmd = &cobra.Command{
 func init() {
 	webttyIdentityCreateCmd.Flags().String("name", "", "identity name")
 	webttyIdentityCreateCmd.Flags().String("identity-file", "", "local WebTTY endpoint identity file")
-	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, fips-compatible)")
+	webttyIdentityCreateCmd.Flags().String("signature", "", "signing algorithm (ecdsa-p384-sha384, ecdsa-p256-sha256, mldsa65-ecdsa-p384-sha512)")
+	webttyIdentityCreateCmd.Flags().String("crypto-profile", "default", "WebTTY crypto profile (default, hybrid, classical, fips-compatible)")
 	webttyIdentityCreateCmd.Flags().Bool("endpoint-identity", false, "print only the public endpoint identity")
 	webttyIdentityCreateCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityShowCmd.Flags().String("name", "", "identity name")
@@ -130,6 +131,7 @@ func init() {
 	webttyIdentityListCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityRemoveCmd.Flags().StringP("output", "o", "text", "output mode (text, json, yaml)")
 	webttyIdentityCmd.AddCommand(webttyIdentityCreateCmd)
+	webttyIdentityCmd.AddCommand(newWebTTYKeyringCommand())
 	webttyIdentityCmd.AddCommand(webttyIdentityShowCmd)
 	webttyIdentityCmd.AddCommand(webttyIdentityListCmd)
 	webttyIdentityCmd.AddCommand(webttyIdentityRemoveCmd)
@@ -161,11 +163,50 @@ func runWebTTYIdentityCreate(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	identity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFileForSuite(identityPath, suite)
+	profile, _ := cmd.Flags().GetString("crypto-profile")
+	standard := profile == "" || strings.EqualFold(strings.TrimSpace(profile), "default")
+	if standard && !cmd.Flags().Changed("signature") {
+		identity, err := webtty.LoadOrCreateWebTTYEndpointIdentityFile(identityPath)
+		if err != nil {
+			return fmt.Errorf("failed to create WebTTY identity: %w", err)
+		}
+		return writeWebTTYIdentityOutput(cmd, "created", name, identityPath, identity)
+	}
+	if standard {
+		suite = webtty.DefaultEndpointSuite().KeyEnvelope
+	}
+	signature := webtty.SignatureSuiteECDSAP384SHA384
+	if suite == webtty.KeyEnvelopeSuiteHPKEXWingHKDFSHA256AES256GCM {
+		signature = webtty.DefaultEndpointSuite().Signature
+	}
+	if cmd.Flags().Changed("signature") {
+		algorithm, _ := cmd.Flags().GetString("signature")
+		signature, err = webTTYSignatureAlgorithm(algorithm)
+		if err != nil {
+			return err
+		}
+	}
+	if suite == webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce && signature == webtty.SignatureSuiteMLDSA65ECDSAP384SHA512 {
+		return fmt.Errorf("the fips-compatible profile requires classical ECDSA")
+	}
+	identity, err := webtty.LoadOrCreateEndpointFile(identityPath, suite, signature)
 	if err != nil {
 		return fmt.Errorf("failed to create WebTTY identity: %w", err)
 	}
 	return writeWebTTYIdentityOutput(cmd, "created", name, identityPath, identity)
+}
+
+func webTTYSignatureAlgorithm(algorithm string) (webtty.SignatureSuite, error) {
+	switch algorithm {
+	case "ecdsa-p384-sha384":
+		return webtty.SignatureSuiteECDSAP384SHA384, nil
+	case "ecdsa-p256-sha256":
+		return webtty.SignatureSuiteECDSAP256SHA256, nil
+	case "mldsa65-ecdsa-p384-sha512":
+		return webtty.SignatureSuiteMLDSA65ECDSAP384SHA512, nil
+	default:
+		return 0, fmt.Errorf("unknown WebTTY signing algorithm %q", algorithm)
+	}
 }
 
 func webTTYIdentitySuiteFromProfile(cmd *cobra.Command) (webtty.KeyEnvelopeSuite, error) {
@@ -174,12 +215,14 @@ func webTTYIdentitySuiteFromProfile(cmd *cobra.Command) (webtty.KeyEnvelopeSuite
 	case "", "default":
 		algorithm := webtty.CurrentWebTTYKeyAlgorithm()
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(algorithm)
+	case "classical":
+		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmX25519)
 	case "hybrid":
 		return webtty.WebTTYKeyEnvelopeSuiteForAlgorithm(webtty.WebTTYKeyAlgorithmXWing)
 	case "fips", "fips-compatible":
 		return webtty.KeyEnvelopeSuiteP256HKDFSHA256AES256GCMRandomNonce, nil
 	default:
-		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, fips-compatible)", profile)
+		return 0, fmt.Errorf("invalid --crypto-profile %q (valid: default, hybrid, classical, fips-compatible)", profile)
 	}
 }
 
@@ -318,6 +361,7 @@ func writeWebTTYIdentityOutput(cmd *cobra.Command, status string, name string, i
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption key ID: %s\n", result["encryption_key_id"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption public key: %s\n", result["encryption_public_key"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Encryption fingerprint: %s\n", result["encryption_fingerprint"])
+	fmt.Fprintf(cmd.OutOrStdout(), "Signing key algorithm: %s\n", result["signing_key_algorithm"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Signing key ID: %s\n", result["signing_key_id"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Signing public key: %s\n", result["signing_public_key"])
 	fmt.Fprintf(cmd.OutOrStdout(), "Signing fingerprint: %s\n", result["signing_fingerprint"])
@@ -350,7 +394,13 @@ func webTTYIdentityEntryOutput(name string, identityPath string, identity *webtt
 	if err != nil {
 		return nil, err
 	}
+	signature, err := webtty.SigningSuite(public.SigningPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	signingAlgorithm := webTTYSignatureName(signature)
 	return map[string]any{
+		"signing_key_algorithm":    signingAlgorithm,
 		"encryption_key_algorithm": algorithm,
 		"name":                     name,
 		"identity":                 identityPath,
@@ -619,4 +669,17 @@ func knownServerClientIdentitySuffix(entry webtty.KnownServerKeyEntry) string {
 		return ""
 	}
 	return " client_identity=" + entry.ClientIdentity
+}
+
+func webTTYSignatureName(suite webtty.SignatureSuite) string {
+	switch suite {
+	case webtty.SignatureSuiteMLDSA65ECDSAP384SHA512:
+		return "mldsa65-ecdsa-p384-sha512"
+	case webtty.SignatureSuiteECDSAP384SHA384:
+		return "ecdsa-p384-sha384"
+	case webtty.SignatureSuiteECDSAP256SHA256:
+		return "ecdsa-p256-sha256"
+	default:
+		return ""
+	}
 }

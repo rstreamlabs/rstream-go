@@ -73,11 +73,15 @@ enum KeyEnvelopeSuite {
 enum ProtocolVersion {
   PROTOCOL_VERSION_UNSPECIFIED = 0;
   PROTOCOL_VERSION_WEBTTY_1 = 1;
+  PROTOCOL_VERSION_WEBTTY_2 = 2;
 }
 
 enum SignatureSuite {
   SIGNATURE_SUITE_UNSPECIFIED = 0;
   SIGNATURE_SUITE_ECDSA_P256_SHA256 = 1;
+  // RFC 10073 composite signatures require both components.
+  SIGNATURE_SUITE_MLDSA65_ECDSA_P384_SHA512 = 2;
+  SIGNATURE_SUITE_ECDSA_P384_SHA384 = 3;
 }
 
 enum AuthRequirement {
@@ -145,12 +149,30 @@ message ServerHello {
   google.protobuf.StringValue server_id = 10;
   string session_id = 11;
   ServerProof server_proof = 12;
+  CryptoSelection selection = 13;
 }
 
-// ClientHello lets transports that require client-originated stream activity
-// ask the server to send ServerHello before Open.
+// ClientHello starts a negotiated session or requests a legacy WebTransport greeting.
 message ClientHello {
   ProtocolVersion protocol_version = 1;
+  CryptoOffer offer = 2;
+}
+
+// Each suite ID is one complete combination of envelope, signature and payload.
+// The list is already restricted by local policy, recipients and provisioned keys.
+message CryptoOffer {
+  repeated uint32 versions = 1;
+  repeated uint32 suites = 2;
+  string key_exchange = 3;
+  string authentication = 4;
+  bytes challenge = 5;
+}
+
+// Both peers sign the complete negotiation in their respective proofs.
+message CryptoSelection {
+  CryptoOffer client = 1;
+  CryptoOffer server = 2;
+  uint32 suite = 3;
 }
 
 // SessionKeyGrant carries session-level encrypted grants. It intentionally has

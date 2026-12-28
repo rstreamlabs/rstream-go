@@ -31,6 +31,8 @@ const (
 )
 
 type ServerConfig struct {
+	CryptoPolicy                CryptoPolicy
+	EndpointKeyring             *Keyring
 	MaxMessageSize              *int64
 	ReadBufferSize              *int
 	WriteBufferSize             *int
@@ -172,6 +174,7 @@ func cloneServerConfig(value *ServerConfig) *ServerConfig {
 	cloned.AuthToken = cloneValuePtr(value.AuthToken)
 	cloned.AllowUnauthenticated = cloneValuePtr(value.AllowUnauthenticated)
 	cloned.AllowedOrigins = append([]string(nil), value.AllowedOrigins...)
+	cloned.CryptoPolicy = value.CryptoPolicy.clone()
 	cloned.PayloadCrypto = clonePayloadCrypto(value.PayloadCrypto)
 	cloned.RequireSessionKeyGrant = cloneValuePtr(value.RequireSessionKeyGrant)
 	cloned.EndpointIdentity = cloneWebTTYEndpointIdentity(value.EndpointIdentity)

@@ -46,16 +46,23 @@ type webTTYServerRuntimeServerConfig struct {
 }
 
 type webTTYServerRuntimeE2EConfig struct {
-	Enabled               *bool    `yaml:"enabled,omitempty"`
-	Identity              *string  `yaml:"identity,omitempty"`
-	IdentityFile          *string  `yaml:"identityFile,omitempty"`
-	AuthorizedClientsFile *string  `yaml:"authorizedClientsFile,omitempty"`
-	AuthorizedClientKeys  []string `yaml:"authorizedClientKeys,omitempty"`
+	CryptoSuites            *string  `yaml:"cryptoSuites,omitempty"`
+	KeyExchange             *string  `yaml:"keyExchange,omitempty"`
+	Authentication          *string  `yaml:"authentication,omitempty"`
+	SessionAuthority        *string  `yaml:"sessionAuthority,omitempty"`
+	AuthorizedClientKeyring *string  `yaml:"authorizedClientKeyring,omitempty"`
+	Keyring                 *string  `yaml:"keyring,omitempty"`
+	Enabled                 *bool    `yaml:"enabled,omitempty"`
+	Identity                *string  `yaml:"identity,omitempty"`
+	IdentityFile            *string  `yaml:"identityFile,omitempty"`
+	AuthorizedClientsFile   *string  `yaml:"authorizedClientsFile,omitempty"`
+	AuthorizedClientKeys    []string `yaml:"authorizedClientKeys,omitempty"`
 }
 
 type webTTYServerRuntimeTLSConfig struct {
-	CertFile *string `yaml:"certFile,omitempty"`
-	KeyFile  *string `yaml:"keyFile,omitempty"`
+	InternalKeyType *string `yaml:"internalKeyType,omitempty"`
+	CertFile        *string `yaml:"certFile,omitempty"`
+	KeyFile         *string `yaml:"keyFile,omitempty"`
 }
 
 type webTTYServerRuntimeFSConfig struct {
@@ -149,9 +156,16 @@ func webTTYBindings(cfg *webTTYServerRuntimeConfig) webTTYRuntimeBindings {
 			{"execution-mode", "server.executionMode", &cfg.Server.ExecutionMode},
 			{"login-user", "server.loginUser", &cfg.Server.LoginUser},
 			{"auth-token-file", "server.authTokenFile", &cfg.Server.AuthTokenFile},
+			{"keyring", "e2e.keyring", &cfg.E2E.Keyring},
+			{"session-authority", "e2e.sessionAuthority", &cfg.E2E.SessionAuthority},
+			{"authorized-client-keyring", "e2e.authorizedClientKeyring", &cfg.E2E.AuthorizedClientKeyring},
+			{"authentication", "e2e.authentication", &cfg.E2E.Authentication},
+			{"key-exchange", "e2e.keyExchange", &cfg.E2E.KeyExchange},
+			{"crypto-suites", "e2e.cryptoSuites", &cfg.E2E.CryptoSuites},
 			{"identity", "e2e.identity", &cfg.E2E.Identity},
 			{"identity-file", "e2e.identityFile", &cfg.E2E.IdentityFile},
 			{"authorized-clients-file", "e2e.authorizedClientsFile", &cfg.E2E.AuthorizedClientsFile},
+			{"internal-tls-key-type", "tls.internalKeyType", &cfg.TLS.InternalKeyType},
 			{"tls-cert-file", "tls.certFile", &cfg.TLS.CertFile},
 			{"tls-key-file", "tls.keyFile", &cfg.TLS.KeyFile},
 			{"fs-root", "filesystem.root", &cfg.Filesystem.Root},
@@ -211,7 +225,7 @@ func applyWebTTYServerRuntimeConfigValues(cmd *cobra.Command, cfg *webTTYServerR
 		}
 		value := strings.TrimSpace(**b.value)
 		switch b.flag {
-		case "server-enrollment", "auth-token-file", "identity-file", "authorized-clients-file", "tls-cert-file", "tls-key-file", "fs-root":
+		case "server-enrollment", "auth-token-file", "keyring", "authorized-client-keyring", "identity-file", "authorized-clients-file", "tls-cert-file", "tls-key-file", "fs-root":
 			var err error
 			value, err = expandWebTTYPath(value)
 			if err != nil {

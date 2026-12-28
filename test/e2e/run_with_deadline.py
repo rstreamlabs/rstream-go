@@ -3,6 +3,8 @@
 import argparse
 import math
 import os
+from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -51,13 +53,26 @@ def stop_group(process):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--open-stdin", type=Path, help="send a fixture and keep stdin open")
+    parser.add_argument("--exit-after-input", type=float, help="seconds allowed after the last write")
     parser.add_argument("seconds", type=float)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("seconds must be finite and positive")
+    if (args.open_stdin is None) != (args.exit_after_input is None):
+        parser.error("--open-stdin and --exit-after-input must be used together")
+    if args.exit_after_input is not None and (
+        not math.isfinite(args.exit_after_input) or args.exit_after_input <= 0
+    ):
+        parser.error("exit timeout must be finite and positive")
     if not args.command:
         parser.error("a command is required")
+    pending = None
+    if args.open_stdin is not None:
+        pending = memoryview(args.open_stdin.read_bytes())
+        if not pending:
+            parser.error("stdin fixture must not be empty")
     interrupted = 0
 
     def interrupt(number, _frame):
@@ -66,19 +81,52 @@ def main():
 
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, interrupt)
-    process = subprocess.Popen(args.command, start_new_session=True)
+    process = subprocess.Popen(
+        args.command,
+        start_new_session=True,
+        stdin=subprocess.PIPE if pending is not None else None,
+    )
     deadline = time.monotonic() + args.seconds
+    exit_deadline = None
     try:
+        if process.stdin is not None:
+            os.set_blocking(process.stdin.fileno(), False)
         while True:
             if interrupted:
                 return 128 + interrupted
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining = deadline - now
             if remaining <= 0:
                 print(
                     f"Runtime command exceeded its {args.seconds:g} second deadline",
                     file=sys.stderr,
                 )
                 return 124
+            if pending:
+                # Bound the transfer even if the client stops reading. Leave the
+                # write end open until the process exits or we terminate it.
+                fd = process.stdin.fileno()
+                if not select.select([], [fd], [], min(remaining, 0.2))[1]:
+                    continue
+                try:
+                    pending = pending[os.write(fd, pending):]
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError:
+                    print("Client closed stdin before the full transfer", file=sys.stderr)
+                    return 1
+                if not pending:
+                    exit_deadline = time.monotonic() + args.exit_after_input
+                continue
+            if exit_deadline is not None:
+                remaining = min(remaining, exit_deadline - now)
+                if remaining <= 0:
+                    print(
+                        f"Client did not exit within {args.exit_after_input:g} seconds "
+                        "of the final write with stdin still open",
+                        file=sys.stderr,
+                    )
+                    return 124
             try:
                 code = process.wait(timeout=min(remaining, 0.2))
                 return code if code >= 0 else 128 - code
@@ -86,6 +134,8 @@ def main():
                 continue
     finally:
         stop_group(process)
+        if process.stdin is not None:
+            process.stdin.close()
 
 
 if __name__ == "__main__":
