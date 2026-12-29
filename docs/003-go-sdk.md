@@ -195,6 +195,57 @@ each response body and close idle connections when done. The
 [private HTTP pair](../examples/README.md#connect-privately) shows these
 steps in complete programs.
 
+## Connect pgx to a private PostgreSQL server
+
+With [pgx](https://pkg.go.dev/github.com/jackc/pgx/v5@v5.14.1#Connect2),
+each database connection can use a private stream directly. The Go process
+needs neither a local forwarding port nor DNS access to the database host.
+For clients that expect a TCP port, such as `psql`, use the
+[local forwarder](https://github.com/rstreamlabs/rstream-examples/tree/main/private-postgres-access#connect-an-existing-database).
+
+On the database host, forward the private tunnel to a PostgreSQL server
+listening on `127.0.0.1:55432` with TLS enabled.
+
+```sh
+rstream nc -L rstrm://staging-postgres -R 127.0.0.1:55432
+```
+
+In the application, the dialer maps `hostaddr` and `port` to
+`staging-postgres`. Only the publisher connects to its loopback address.
+Set `host` to a name on the PostgreSQL certificate and `sslrootcert` to
+the CA file on the application host. Supply the database name, role and
+password for that server.
+
+```go
+func openPostgres(ctx context.Context, client *rstream.Client, password string) (*pgx.Conn, error) {
+	const dsn = "host=store.example.invalid hostaddr=127.0.0.1 port=55432 " +
+		"dbname=isolated user=reader sslmode=verify-full sslrootcert=/pg-ca.pem"
+	var opts pgx.ConnectOptions2
+	opts.PasswordProvider = func(context.Context, pgconn.ConnectionInfo) (string, error) {
+		return password, nil
+	}
+	opts.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" || address != "127.0.0.1:55432" {
+			return nil, fmt.Errorf("no private route for %s %s", network, address)
+		}
+		return client.Dial(ctx, rstream.Addr{IdOrName: "staging-postgres"})
+	}
+	return pgx.Connect2(ctx, dsn, opts)
+}
+```
+
+This example uses `fmt`, `net`, `github.com/jackc/pgx/v5` and
+`github.com/jackc/pgx/v5/pgconn` in addition to `context` and `rstream`.
+Close the database connection before closing the rstream client.
+
+To [cancel a running query](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-CANCELING-REQUESTS),
+pgx opens a second connection to the same PostgreSQL server. In v5.14.1,
+`Connect2` passes the selected address to the dialer again. With
+`ConnectConfig`, the dialer can receive the Engine address from
+`RemoteAddr()` on the second call. The address check above would then
+reject the cancellation. Pin the version when using `Connect2`, which
+[pgx excludes from its compatibility guarantee](https://github.com/jackc/pgx/blob/v5.14.1/connect2.go#L51-L60).
+
 ## Network interfaces and ownership
 
 | Object/API                                       | Go integration                                                        | Owner closes                                                                                             |
