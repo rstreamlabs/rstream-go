@@ -102,6 +102,12 @@ Omit `Type` when the engine can derive it from the protocol. Explicit values
 must agree. Native unreliable datagrams require QUIC transport; use `DatagramGuaranteedDelivery` when the application needs framed reliable
 delivery.
 
+When piping datagrams to `rstream nc -u -i`, write each packet’s length as
+two bytes in network byte order, followed by that many bytes (RFC 4571).
+Close the pipe between frames. If the input ends during the length prefix
+or before the full payload arrives, the CLI reports a truncated frame.
+A local UDP socket already preserves packet boundaries and needs no prefix.
+
 ## Region and routing
 
 The engine destination selects where the agent establishes its connection and

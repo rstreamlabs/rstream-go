@@ -232,10 +232,34 @@ func TestNetcatDatagramSendLoopDropsOversizedDatagrams(t *testing.T) {
 }
 
 func TestNetcatDatagramSendLoopRejectsTruncatedFrame(t *testing.T) {
-	conn := &netcatFakePacketConn{}
-	err := netcatDatagramSendLoop(conn, netcatTestAddr("remote"), bytes.NewReader([]byte{0x00}), slog.Default())
-	if err == nil || !strings.Contains(err.Error(), "truncated") {
-		t.Fatalf("netcatDatagramSendLoop() error = %v, want truncated frame error", err)
+	frame := netcatFrameBytes(t, "abc")
+	for size := 1; size < len(frame); size++ {
+		conn := &netcatFakePacketConn{}
+		input := append(netcatFrameBytes(t, "first"), frame[:size]...)
+		err := netcatDatagramSendLoop(conn, netcatTestAddr("remote"), bytes.NewReader(input), slog.Default())
+		if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "truncated") {
+			t.Errorf("after %d frame bytes, got %v, want truncated frame error", size, err)
+		}
+		if len(conn.writes) != 1 || string(conn.writes[0]) != "first" {
+			t.Errorf("after %d frame bytes, forwarded %q, want only the first packet", size, conn.writes)
+		}
+	}
+}
+
+func TestRunNetcatDatagramClientRejectsMissingFramePayload(t *testing.T) {
+	conn := newNetcatTestUDPConn(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err := runNetcatDatagramClient(ctx, &netcatClientConfig{
+		Target:      "rstrm://media",
+		Interactive: true,
+		Stdin:       bytes.NewReader([]byte{0, 3}),
+		PacketDial: func(context.Context) (net.PacketConn, net.Addr, error) {
+			return conn, conn.LocalAddr(), nil
+		},
+	})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("runNetcatDatagramClient() error = %v, want io.ErrUnexpectedEOF", err)
 	}
 }
 
