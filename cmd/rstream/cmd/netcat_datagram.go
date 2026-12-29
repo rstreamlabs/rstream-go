@@ -57,6 +57,9 @@ func readNetcatFrame(r *bufio.Reader, buf []byte) (int, error) {
 	}
 	length := int(binary.BigEndian.Uint16(header))
 	if _, err := io.ReadFull(r, buf[:length]); err != nil {
+		if errors.Is(err, io.EOF) {
+			return 0, io.ErrUnexpectedEOF
+		}
 		return 0, err
 	}
 	return length, nil
