@@ -201,7 +201,7 @@ With [pgx](https://pkg.go.dev/github.com/jackc/pgx/v5@v5.14.1#Connect2),
 each database connection can use a private stream directly. The Go process
 needs neither a local forwarding port nor DNS access to the database host.
 For clients that expect a TCP port, such as `psql`, use the
-[local forwarder](https://github.com/rstreamlabs/rstream-examples/tree/main/private-postgres-access#connect-an-existing-database).
+[local forwarder](https://github.com/rstreamlabs/rstream-examples/blob/main/private-postgres-access/README.md#connect-an-existing-database).
 
 On the database host, forward the private tunnel to a PostgreSQL server
 listening on `127.0.0.1:55432` with TLS enabled.
