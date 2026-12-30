@@ -13,7 +13,8 @@ import (
 	"net/url"
 )
 
-// Default transport implementation
+// Transport uses TLS to secure a TCP connection to the Engine.
+// [NewClient] uses [AutoTransport] by default.
 type Transport struct {
 	LocalAddr            *string
 	NetworkInterface     *string
