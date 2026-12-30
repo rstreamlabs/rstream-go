@@ -1,0 +1,63 @@
+# rstream tunnels with the Go SDK and CLI
+
+> rstream connects services and machines through outbound connections to an
+> Engine. Use the CLI for an existing service or the Go SDK to handle connections
+> in the application. These guides describe the main branch.
+
+## Connect a service
+
+A browser or webhook sender can use a published address. For a service that only
+authenticated rstream clients should reach, set `--no-publish` in the CLI or
+`Publish: rstream.BoolPtr(false)` in Go. The caller dials the private tunnel by
+name or ID. A guest link is still a published HTTPS endpoint.
+
+- [Install the CLI and check the version](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/000-installation.md)
+- [Choose a project, authenticate the CLI and forward a local HTTP service](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/002-cli-workflow.md)
+- [Serve HTTP or accept private streams in a Go application](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/003-go-sdk.md)
+- [Choose public or private access, dial a service by name and route across regions](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/004-tunnel-configuration.md)
+- [Configure tunnels in YAML or discover them from Docker labels](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/007-declarative-tunnels.md)
+- [Share an HTTPS preview or read-only files with guests](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/022-guest-access.md)
+
+## Choose a protocol
+
+By default, the CLI and Go SDK try QUIC first when connecting to the Engine.
+If the network blocks UDP, the client can fall back to TLS over TCP during
+connection setup. The application chooses whether the tunnel carries an
+ordered byte stream or datagrams. Native unreliable datagrams require QUIC.
+
+- [Check the active transport and configure the network interface, resolver or proxy](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/020-agent-transport.md)
+- [Receive telemetry on a private UDP socket when the local application only listens](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/004-tunnel-configuration.md)
+- [Configure HTTP authentication, upstream versions and upgrades](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/005-http-tunnels.md)
+- [Choose TLS termination or passthrough and verify a DTLS endpoint](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/006-tls-dtls-tunnels.md)
+- [Forward TCP connections through HTTP CONNECT](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/013-http-connect.md)
+- [Use WebTransport or carry UDP and IP with MASQUE CONNECT-UDP and CONNECT-IP](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/014-extended-connect.md)
+- [Run matching Go clients and servers for private streams, datagrams and published protocols](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/examples/README.md)
+
+## Operate a remote machine
+
+A WebTTY server runs on the remote host. Choose its operating system account
+and the clients allowed to connect before granting a person or an agent
+access to a terminal.
+
+- [Run a command or open an interactive WebTTY session](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/009-webtty.md)
+- [Set the server account and runtime configuration](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/webtty/000-server-configuration.md)
+- [Verify endpoint keys or enroll a registered server](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/webtty/001-server-trust.md)
+- [Inspect and manage active sessions](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/webtty/002-session-operations.md)
+- [Capture a command result or stream terminal output in Go](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/webtty/003-go-runtime.md)
+- [Connect an AI client to the local or hosted MCP server for rstream operations](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/011-mcp.md)
+- [Inspect clients, tunnels and WebTTY servers in the terminal UI](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/012-cli-ui.md)
+- [Share files and restrict access](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/008-file-sharing.md)
+- [Read files over a WebRTC peer connection](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/021-filesystem-webrtc.md)
+
+## Authenticate and diagnose connections
+
+- [Use mTLS for the Engine API and obtain TURN credentials](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/015-engine-mtls-turn.md)
+- [Use an external signer with client certificates](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/016-external-mtls-signer.md)
+- [Verify the restricted FIPS 140-3 profile and its limits](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/017-fips-140-3-profile.md)
+- [Choose a live event stream or a webhook with delivery attempts](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/010-webhooks.md)
+- [Collect connection diagnostics in a Go application](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/018-doctor-api.md)
+
+## Build and verify the CLI
+
+- [Build the Go SDK and CLI from source](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/001-building-from-source.md)
+- [Maintain CLI release packages](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/019-cli-releases.md)

@@ -33,8 +33,9 @@ func ParseTunnelTransportMode(value string) (TunnelTransportMode, error) {
 	}
 }
 
-// AutoTransport gives QUIC a head start, falls back to TLS when necessary, and
-// pins the first successful transport for the lifetime of the instance.
+// AutoTransport is the default transport for [NewClient]. It tries QUIC first.
+// If QUIC fails or is still connecting after a short delay, it also tries TLS
+// over TCP. Subsequent dials use the first transport that connected successfully.
 type AutoTransport struct {
 	TLS           *Transport
 	QUIC          *QUICTransport
@@ -153,6 +154,9 @@ func (t *AutoTransport) SelectedTransport() Dialer {
 	return t.selected
 }
 
+// SelectedMode reports the transport chosen by a successful dial, either
+// [TunnelTransportModeQUIC] or [TunnelTransportModeTLS]. It returns
+// [TunnelTransportModeAuto] before selection and after [AutoTransport.Close].
 func (t *AutoTransport) SelectedMode() TunnelTransportMode {
 	t.mu.Lock()
 	defer t.mu.Unlock()

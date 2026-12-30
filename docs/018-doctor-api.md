@@ -47,11 +47,16 @@ results to present them in your application.
 
 The shared checks cover context, token claims or mTLS identity/signatures,
 Control plane authentication, project status, engine address, DNS, TLS and
-QUIC connectivity, selected tunnel transport, and Engine readiness/inventory.
+QUIC connectivity, transport preference and Engine readiness/inventory.
 Unavailable projects produce an actionable project failure and skip transport
 probes. With mTLS, the standard probe verifies the transport, discovers the dedicated API and checks Engine HTTP readiness and inventory. Restricted inventory access produces a warning. Use the deep probe below to exercise native session admission and tunnel creation.
 The restricted FIPS build also validates its cryptographic runtime before
 starting diagnostics.
+
+In `auto` mode, the `tunnel_transport` check reports the expected transport
+in `details.selectedMode`. An application can check its own connection
+with [`AutoTransport.SelectedMode()`](020-agent-transport.md#check-the-transport-in-a-go-application)
+after a successful dial.
 
 After a successful TLS handshake, the `tls` check reports the negotiated
 application protocol in `details.alpn`. An empty value warns that the peer

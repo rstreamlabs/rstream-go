@@ -68,9 +68,32 @@ when both endpoints are Go programs.
 
 Use `rstream nc --help` for direct stdio access, local process adapters and
 private datagram relays. Datagram mode uses `--datagram` and preserves message
-boundaries with RFC 4571 framing on stdio. For a local UDP peer, use a
-`udp://` listener with an `rstrm://` upstream. Choose a project that supports
-private datagrams.
+boundaries with RFC 4571 framing on stdio.
+
+### Receive telemetry on a local UDP socket
+
+To receive telemetry over a private datagram tunnel, `rstream nc` listens
+on a local `udp://` address and dials the `rstrm://` tunnel. It normally
+learns the application's address from the first packet the application sends.
+A display that only listens never sends that packet.
+
+Use a project and Engine that support private datagrams. Suppose the source
+already accepts sessions on a private tunnel named `feed` and starts sending
+as soon as a session opens. Start the display on `127.0.0.1:18502`. On the
+same machine, give the listener the display's address with `--udp-peer`.
+
+```sh
+rstream nc -u -L udp://127.0.0.1:18501 -R rstrm://feed --udp-peer 127.0.0.1:18502
+```
+
+The listener opens a session immediately and forwards incoming datagrams to
+the display. If the source waits for a subscription, the application still
+has to send one.
+
+If you need reliable delivery across the tunnel, set
+`--datagram-guaranteed-delivery` on the command that creates `feed`.
+The sockets at the ends still use UDP. For a request that needs a reply,
+check the result in the application protocol.
 
 ## Client transport, stream type and service protocol
 
@@ -78,7 +101,7 @@ Three choices describe different parts of the path:
 
 | Choice                    | Field or API                     | Meaning                                                                                                                 |
 | ------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Agent transport | `Client` transport configuration | TLS or QUIC for the authenticated agent connection. [Transport configuration](020-agent-transport.md) covers this connection. |
+| Agent transport | `Client` transport configuration | By default, the client tries QUIC first and can fall back to TLS over TCP when connecting to the Engine. See [Transport configuration](020-agent-transport.md). |
 | Tunnel data model         | `Type`                           | `bytestream` preserves an ordered byte stream; `datagram` preserves messages.                                           |
 | Service protocol          | `Protocol`                       | The protocol the public edge accepts, or the parser used for an explicitly declared private protocol.                   |
 
