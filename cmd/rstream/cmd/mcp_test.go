@@ -1185,6 +1185,41 @@ contexts:
 	}
 }
 
+func TestMCPRuntimeSDKGuidance(t *testing.T) {
+	t.Setenv("RSTREAM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("RSTREAM_ENGINE", "")
+	t.Setenv("RSTREAM_AUTHENTICATION_TOKEN", "")
+	result, err := handleMCPToolCall(t.Context(), json.RawMessage(`{"name":"rstream_runtime_status","arguments":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Guidance struct {
+			Runtime string              `json:"application_runtime"`
+			SDKs    map[string][]string `json:"sdk_api_map"`
+		} `json:"agent_guidance"`
+	}
+	if err := json.Unmarshal([]byte(mcpResultText(t, result)), &status); err != nil {
+		t.Fatal(err)
+	}
+	instructions, ok := mcpInitializeResult()["instructions"].(string)
+	if !ok {
+		t.Fatal("initialize missing instructions")
+	}
+	for runtime, pkg := range map[string]string{
+		"python_runtime": "rstreamlabs-rstream",
+		"java_runtime":   "io.rstream:rstream",
+	} {
+		if !strings.Contains(instructions, pkg) || !strings.Contains(status.Guidance.Runtime, pkg) {
+			t.Errorf("initialize and runtime status must both identify %s", pkg)
+		}
+		api := strings.Join(status.Guidance.SDKs[runtime], " ")
+		if !strings.Contains(api, pkg) || !strings.Contains(api, "client.dial(") {
+			t.Errorf("%s missing package or private dial in %q", runtime, api)
+		}
+	}
+}
+
 func TestMCPRuntimeStatusSuggestsPrepareWhenLoginTokenHasNoContext(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(`version: 1
