@@ -39,6 +39,12 @@ it. HTTP/3 is the explicit exception: `h3` selects QUIC and enables upstream TLS
 an explicit false TLS option is rejected. HTTP/3 also requires the project's
 QUIC entitlement and an enabled engine QUIC listener.
 
+To publish a local HTTPS service on port 8443, pass
+`{"port":"8443","protocol":"http","upstream_tls":true}` to
+[`rstream_local_tunnel_expose`](011-mcp.md). As with
+`rstream forward 8443 --http --upstream-tls`, the Engine negotiates HTTP/1.1
+or HTTP/2 with the service. The browser negotiates its own version at the edge.
+
 `http_use_tls` is a deprecated alias. Prefer `UpstreamTLS` (`upstream_tls` on
 the wire); conflicting values for the two fields are rejected.
 
