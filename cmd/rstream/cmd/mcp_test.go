@@ -783,9 +783,14 @@ func TestMCPToolsListContainsAgentNativeTools(t *testing.T) {
 		t.Fatalf("tools/list does not expose MCP title and annotations: %s", string(payload))
 	}
 	type listedTool struct {
-		Annotations  map[string]any `json:"annotations"`
-		Meta         map[string]any `json:"_meta"`
-		Name         string         `json:"name"`
+		Annotations map[string]any `json:"annotations"`
+		Meta        map[string]any `json:"_meta"`
+		Name        string         `json:"name"`
+		InputSchema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		} `json:"inputSchema"`
 		OutputSchema map[string]any `json:"outputSchema"`
 	}
 	var listed struct {
@@ -821,6 +826,10 @@ func TestMCPToolsListContainsAgentNativeTools(t *testing.T) {
 			}
 		}
 		toolsByName[tool.Name] = tool
+	}
+	webttySearch := toolsByName["rstream_webtty_list"].InputSchema.Properties
+	if !strings.Contains(webttySearch["name"].Description, "substring") || !strings.Contains(webttySearch["filter"].Description, "name=") {
+		t.Fatal("rstream_webtty_list must distinguish substring searches from tunnel name filters")
 	}
 	if got := toolsByName["rstream_webtty_control_request_create"].Annotations["destructiveHint"]; got != false {
 		t.Fatalf("control request creation must not be advertised as destructive: %#v", got)
@@ -1300,6 +1309,7 @@ func TestMCPWebTTYFilterArgs(t *testing.T) {
 		WantName   string
 	}{
 		{Args: map[string]json.RawMessage{"filter": json.RawMessage(`"shell"`)}, WantName: "shell"},
+		{Args: map[string]json.RawMessage{"filter": json.RawMessage(`"name=shell"`)}, WantFilter: "name=shell"},
 		{Args: map[string]json.RawMessage{"filter": json.RawMessage(`"labels.site=lab"`)}, WantFilter: "labels.site=lab"},
 		{Args: map[string]json.RawMessage{"name": json.RawMessage(`"shell"`)}, WantName: "shell"},
 		{Args: map[string]json.RawMessage{"filter": json.RawMessage(`"labels.site=lab"`), "name": json.RawMessage(`"shell"`)}, WantFilter: "labels.site=lab", WantName: "shell"},
