@@ -1,12 +1,16 @@
 // See LICENSE file in the project root for license information.
 
-// masque-server runs a MASQUE server behind an rstream DatagramTunnel and
-// serves either CONNECT-UDP or CONNECT-IP. When published as HTTP/3, standard
-// MASQUE clients can reach it through the rstream edge. In unpublished mode,
-// rstream SDK clients can reach it through the internal datagram dialer.
+// Command masque-server runs a MASQUE proxy on a private datagram tunnel
+// using CONNECT-UDP or CONNECT-IP.
 //
-// Run: go run . (internal only) or go run . -publish (published H3 endpoint)
-
+// The default CONNECT-UDP handler forwards datagrams to the destination
+// requested by masque-client. With -variant connect-ip the server echoes
+// a test IP packet. See the [test setup] for both variants.
+//
+// Keep this example private. A public proxy needs caller authentication
+// and a policy restricting the destinations or routes each caller can use.
+//
+// [test setup]: https://github.com/rstreamlabs/rstream-go/blob/main/docs/014-extended-connect.md#samples
 package main
 
 import (

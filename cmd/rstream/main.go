@@ -1,5 +1,12 @@
 // See LICENSE file in the project root for license information.
 
+// Command rstream forwards local services through outbound tunnels and
+// connects to private services and remote machines.
+//
+// Use rstream forward to publish a service, rstream nc to connect to a
+// private byte stream and rstream webtty client to open a remote terminal.
+// The local MCP server runs over standard input and output with
+// rstream mcp serve.
 package main
 
 import (

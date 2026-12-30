@@ -1,12 +1,17 @@
 // See LICENSE file in the project root for license information.
 
-// masque-client connects to masque-server through an rstream DatagramTunnel and
-// verifies a CONNECT-UDP or CONNECT-IP round trip. By default it uses the
-// rstream SDK internal datagram dialer. With -publish, it connects to the
-// server's published HTTP/3 endpoint.
+// Command masque-client checks a MASQUE round trip over an rstream datagram
+// tunnel using CONNECT-UDP or CONNECT-IP.
 //
-// Run: go run . (rstream dialer) or go run . -publish (published H3 endpoint)
-
+// Start masque-server with the same -variant. For CONNECT-UDP, pass the
+// address of a UDP echo service reachable from the server with -target.
+// For CONNECT-IP, the server echoes a test IP packet itself.
+//
+// The example skips certificate verification. Use it in an isolated
+// test environment. See the [private tunnel example] for the echo service
+// and the commands for both variants.
+//
+// [private tunnel example]: https://github.com/rstreamlabs/rstream-go/blob/main/docs/014-extended-connect.md#samples
 package main
 
 import (

@@ -1,12 +1,17 @@
 // See LICENSE file in the project root for license information.
 
-// http-wt-server starts a WebTransport server behind an rstream DatagramTunnel
-// using quic-go/webtransport-go. It echoes data on every bidi stream. rstream
-// exposes the server to WebTransport clients — including browsers — without
-// requiring a public UDP port or edge QUIC termination infrastructure.
+// Command http-wt-server runs a WebTransport echo server on a datagram tunnel.
 //
-// Run: go run . (internal only) or go run . -publish (published WT endpoint)
-
+// The default tunnel is private. Build both programs from the repository
+// root and run them in separate terminals in an isolated test project
+// with datagram support.
+//
+//	make http-wt-server http-wt-client
+//	./out/examples/http-wt-server
+//	./out/examples/http-wt-client
+//
+// With -publish, the server defaults to a raw QUIC tunnel.
+// Use -publish -published-protocol=http for the HTTP/3 relay.
 package main
 
 import (
