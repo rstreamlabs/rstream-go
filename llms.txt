@@ -20,11 +20,12 @@ name or ID. A guest link is still a published HTTPS endpoint.
 
 ## Choose a protocol
 
-The connection from the agent to the Engine can use TLS or QUIC. The application
-separately chooses an ordered byte stream or datagrams. Check which protocols
-the Engine supports before configuring the client.
+By default, the CLI and Go SDK try QUIC first when connecting to the Engine.
+If the network blocks UDP, the client can fall back to TLS over TCP during
+connection setup. The application chooses whether the tunnel carries an
+ordered byte stream or datagrams. Native unreliable datagrams require QUIC.
 
-- [Select an outbound transport, network interface, resolver or proxy](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/020-agent-transport.md)
+- [Check the active transport and configure the network interface, resolver or proxy](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/020-agent-transport.md)
 - [Receive telemetry on a private UDP socket when the local application only listens](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/004-tunnel-configuration.md)
 - [Configure HTTP authentication, upstream versions and upgrades](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/005-http-tunnels.md)
 - [Choose TLS termination or passthrough and verify a DTLS endpoint](https://raw.githubusercontent.com/rstreamlabs/rstream-go/main/docs/006-tls-dtls-tunnels.md)

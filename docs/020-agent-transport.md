@@ -1,30 +1,41 @@
 # Configure the agent transport
 
-Transport configuration controls the connection from an rstream process to the
-engine: TLS or QUIC, local routing, proxies, DNS and certificate trust. The
-[tunnel configuration](004-tunnel-configuration.md) selects the service carried
-through that authenticated connection.
+By default, the rstream CLI and Go SDK try QUIC first when connecting to the
+Engine. The [tunnel configuration](004-tunnel-configuration.md) determines
+which service runs over that connection.
 
-## Choose TLS, QUIC or automatic selection
+## Automatic transport selection
 
-The default `auto` mode gives QUIC a brief head start, then starts TLS if QUIC has not connected. The first transport that connects is pinned for the lifetime of the client and its control channel. Later streams and datagram sessions do not switch transport independently. Create a new client to run selection again.
+In `auto` mode, the client starts a TLS connection over TCP if QUIC fails
+or takes longer than a short delay to connect. The client uses whichever transport
+connects first. On a network that blocks UDP, it can still reach the Engine
+over TCP with the same configuration.
 
-Fallback covers transport establishment only. Once QUIC has connected, an authentication or rstream protocol error is returned as-is; it does not trigger a second control channel over TLS.
+The control channel, streams and datagram sessions share the selected
+transport for the lifetime of the client. An authentication or protocol error
+after the connection opens does not trigger a retry over TLS. A new client
+runs selection again.
 
-Use the CLI flag for a one-command check. Community Edition agents
-use TLS over TCP.
+A robot moving from Wi-Fi to a cellular network can keep an established
+QUIC connection across an IP address change if the new path allows UDP
+and passes validation. The operator's connection to the Engine is independent.
+For a private tunnel, the two clients can use different transports.
+
+To check which transports are available, run the diagnostic on each machine
+with the rstream context the application uses.
 
 ```bash
-rstream --tunnel-transport auto doctor -o json
+rstream doctor -o json
 ```
 
-If the deployment offers agent QUIC, verify its UDP path explicitly.
+In `auto` mode, `quic_transport` and `tls` report separate probes.
+The `selectedMode` field in the `tunnel_transport` check reports
+the expected choice based on those probes. To see which transport an existing
+Go client selected, call [`SelectedMode()`](#check-the-transport-in-a-go-application)
+after connecting.
 
-```bash
-rstream --tunnel-transport quic doctor -o json
-```
-
-To choose a mode for all commands in one process, set
+The `tls` and `quic` modes restrict the client to a single transport.
+To override the mode for the current process, set
 `RSTREAM_TUNNEL_TRANSPORT`. To persist the choice on a context, set its YAML
 transport mode.
 
@@ -61,10 +72,8 @@ contexts:
 
 Use an existing context with admission credentials for your project.
 Run `rstream --context service doctor -o json` to verify the TLS connection.
-An explicit TLS context leaves the QUIC probe unavailable. In `auto`, Doctor
-checks both transports independently and warns when only TLS works.
-Its `selectedMode` indicates the expected preference from those probes. The
-actual connection uses the transport that finishes its startup race first.
+The context in this example requires TLS over TCP, so the QUIC probe is
+unavailable.
 
 ### Diagnose an unexpected HTTP response
 
@@ -183,17 +192,14 @@ Interface binding and address-family settings are applied to the client side of 
 
 Optional MPTCP support can be enabled where available to improve resilience when multiple network paths exist. This affects how the underlying TCP connectivity behaves; it does not change the TLS 1.3 requirement.
 
-## Select the transport in a Go application
+## Check the transport in a Go application
 
-Choose the transport when constructing the client. Set `OwnTransport` to let
-the client close the transport when it shuts down.
+Omit `Transport` when constructing the client to keep automatic selection.
 
 ```go
 client, err := rstream.NewClient(rstream.ClientOptions{
-    Engine:       engine,
-    Token:        token,
-    Transport:    &rstream.AutoTransport{},
-    OwnTransport: true,
+    Engine: engine,
+    Token:  token,
 })
 if err != nil {
     return err
@@ -201,8 +207,26 @@ if err != nil {
 defer client.Close()
 ```
 
-Use `&rstream.Transport{}` for TLS-only operation and `&rstream.QUICTransport{}`
-for QUIC only.
+Dial an existing private tunnel and read the transport from the same client.
+Here `name` identifies the tunnel and `ctx` bounds the connection attempt.
+
+```go
+conn, err := client.Dial(ctx, rstream.Addr{IdOrName: name})
+if err != nil {
+    return err
+}
+defer conn.Close()
+if transport, ok := client.Transport.(*rstream.AutoTransport); ok {
+    log.Printf("Tunnel transport: %s", transport.SelectedMode())
+}
+```
+
+`SelectedMode()` returns `auto` until the client selects a transport, then
+`quic` or `tls`.
+
+When an application supplies its own transport, `&rstream.QUICTransport{}`
+restricts it to QUIC and `&rstream.Transport{}` restricts it to TLS over TCP.
+Set `OwnTransport: true` to have the client close a supplied transport on shutdown.
 
 `QUICTransport` accepts the same network options as the standard `Transport`:
 
