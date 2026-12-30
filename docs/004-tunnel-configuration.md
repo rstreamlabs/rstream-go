@@ -101,7 +101,7 @@ Three choices describe different parts of the path:
 
 | Choice                    | Field or API                     | Meaning                                                                                                                 |
 | ------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Agent transport | `Client` transport configuration | TLS or QUIC for the authenticated agent connection. [Transport configuration](020-agent-transport.md) covers this connection. |
+| Agent transport | `Client` transport configuration | By default, the client tries QUIC first and can fall back to TLS over TCP when connecting to the Engine. See [Transport configuration](020-agent-transport.md). |
 | Tunnel data model         | `Type`                           | `bytestream` preserves an ordered byte stream; `datagram` preserves messages.                                           |
 | Service protocol          | `Protocol`                       | The protocol the public edge accepts, or the parser used for an explicitly declared private protocol.                   |
 

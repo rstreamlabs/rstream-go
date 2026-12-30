@@ -43,7 +43,7 @@ with [editions and plans](https://rstream.io/docs/support/editions) or
 | [External mTLS signers](016-external-mtls-signer.md) | Delegate an agent's private-key signing to a local helper. |
 | [FIPS profile](017-fips-140-3-profile.md) | Verify or build the restricted Go distribution. |
 | [Go diagnostic API](018-doctor-api.md) | Diagnose a connection in an application. Use [product troubleshooting](https://rstream.io/docs/support/troubleshooting) for the CLI. |
-| [Agent transport](020-agent-transport.md) | Select TLS or QUIC to the Engine, a proxy, DNS or a network interface. |
+| [Agent transport](020-agent-transport.md) | Check which transport the client selected. Configure a proxy, DNS or a network interface. |
 | [Filesystem over WebRTC](021-filesystem-webrtc.md) | Choose a peer-to-peer backend for reading files. |
 
 [Contributing](../CONTRIBUTING.md) links to repository practices and the
