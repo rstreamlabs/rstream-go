@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +49,45 @@ func TestMCPLocalTunnelForwardArgs(t *testing.T) {
 		if !strings.Contains(args, want) {
 			t.Fatalf("forward args do not contain %q: %s", want, args)
 		}
+	}
+}
+
+func TestMCPLocalTunnelUpstreamHTTPVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		version string
+		tls     bool
+	}{
+		{"default HTTP", `{}`, "http/1.1", false},
+		{"plain HTTP", `{"protocol":"http","upstream_tls":false}`, "http/1.1", false},
+		{"HTTPS with default protocol", `{"upstream_tls":true}`, "", true},
+		{"HTTPS", `{"protocol":"http","upstream_tls":true}`, "", true},
+		{"explicit version", `{"protocol":"http","upstream_tls":true,"http_version":"http/1.1"}`, "http/1.1", true},
+		{"explicit protocol", `{"protocol":"http/1.1","upstream_tls":true}`, "http/1.1", true},
+		{"HTTP/3", `{"protocol":"http","upstream_tls":true,"http_version":"h3"}`, "h3", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var input map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(tc.input), &input); err != nil {
+				t.Fatal(err)
+			}
+			props, err := mcpLocalTunnelProperties(input, "api", "", "8443", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := forwardArgsFromTunnelProperties(props)
+			want := []string{"--publish", "--http"}
+			if tc.version != "" {
+				want = append(want, "--http-version", tc.version)
+			}
+			if tc.tls {
+				want = append(want, "--upstream-tls")
+			}
+			if !slices.Equal(args, want) {
+				t.Fatalf("forward options = %v, want %v", args, want)
+			}
+		})
 	}
 }
 

@@ -131,7 +131,7 @@ func mcpLocalTunnelExposeToolProperties() map[string]any {
 		"rstream_auth":                 map[string]any{"type": "boolean", "description": "Require rstream account authentication at the HTTP edge. Requires an HTTP published tunnel."},
 		"challenge_mode":               map[string]any{"type": "boolean", "description": "Require an interactive browser challenge before HTTP edge access. Requires an HTTP published tunnel."},
 		"mtls":                         map[string]any{"type": "boolean", "description": "Enable mTLS Tunnel access for published clients when supported by the selected project plan."},
-		"http_version":                 mcpStringEnumSchema("Optional HTTP upstream/public mode when protocol is HTTP: http/1.1, h2c, or h3.", []string{"http/1.1", "h2c", "h3"}),
+		"http_version":                 mcpStringEnumSchema("HTTP version served by the local service. With upstream_tls=true, omit http_version to negotiate HTTP/1.1 or HTTP/2. Set h3 for an HTTP/3 service.", []string{"http/1.1", "h2c", "h3"}),
 		"upstream_tls":                 map[string]any{"type": "boolean", "description": "Use TLS for the upstream side. For HTTP this also sets HTTP upstream TLS."},
 		"datagram_guaranteed_delivery": map[string]any{"type": "boolean", "description": "Require reliable delivery for datagram tunnels."},
 		"tls_mode":                     mcpStringEnumSchema("Optional TLS mode for TLS tunnels: terminated or passthrough.", []string{"terminated", "passthrough"}),
@@ -209,6 +209,9 @@ func mcpLocalTunnelProperties(args map[string]json.RawMessage, name string, stab
 	}
 	if err := mcpLocalTunnelApplySecurityOptions(args, props); err != nil {
 		return nil, err
+	}
+	if props.Protocol != nil && *props.Protocol == rstream.ProtocolHTTP && props.HTTPVersion == nil && !boolPtrValue(props.UpstreamTLS) {
+		props.HTTPVersion = rstream.HTTPVersionPtr(rstream.HTTP1_1)
 	}
 	if err := applyGuestToolOptions(args, props); err != nil {
 		return nil, err
@@ -288,7 +291,9 @@ func mcpLocalTunnelApplyProtocol(args map[string]json.RawMessage, props *rstream
 
 func mcpLocalTunnelApplyProtocolValue(props *rstream.TunnelProperties, value string) error {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", "http", "http/1.1":
+	case "", "http":
+		props.Protocol = rstream.ProtocolPtr(rstream.ProtocolHTTP)
+	case "http/1.1":
 		props.Protocol = rstream.ProtocolPtr(rstream.ProtocolHTTP)
 		props.HTTPVersion = rstream.HTTPVersionPtr(rstream.HTTP1_1)
 	case "h2c", "http/2":
