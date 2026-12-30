@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.rstreamlabs/rstream",
   "title": "rstream CLI MCP",
-  "description": "Local stdio MCP server for rstream setup, tunnels, WebTTY, and remote operations.",
+  "description": "Publish local services, open private tunnels and run remote commands with WebTTY.",
   "version": "1.26.5",
   "websiteUrl": "https://rstream.io",
   "repository": {
