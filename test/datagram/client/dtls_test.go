@@ -60,6 +60,10 @@ func TestPublishedDTLSVersionOptionsAndRawAdapter(t *testing.T) {
 				if err == nil {
 					_, err = connection.Write(packet[:n])
 				}
+				if err == nil {
+					// Keep the peer open until the client has read the echo.
+					<-ctx.Done()
+				}
 				done <- err
 			}()
 			options, err := dtlsClientOptions("echo.example.test", "echo", tc.value, "", 160)
@@ -88,6 +92,7 @@ func TestPublishedDTLSVersionOptionsAndRawAdapter(t *testing.T) {
 			if err != nil || string(packet[:n]) != "one-datagram" {
 				t.Fatalf("adapter echo=%q error=%v", packet[:n], err)
 			}
+			cancel()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
