@@ -1,12 +1,12 @@
 // See LICENSE file in the project root for license information.
 
-// http-wt-client connects to http-wt-server over WebTransport through an
-// rstream DatagramTunnel, opens a bidi stream, and sends a ping. rstream relays
-// QUIC/HTTP3 datagrams end-to-end so browser-compatible WebTransport clients
-// reach the upstream server without a dedicated QUIC endpoint.
+// Command http-wt-client checks a bidirectional WebTransport stream over
+// an rstream datagram tunnel.
 //
-// Run: go run . (rstream dialer) or go run . -publish (published WT endpoint)
-
+// The client connects to http-wt-server by tunnel name, sends "ping"
+// and checks the echo. In this private test it skips verification of the
+// example server's self-signed certificate. With -publish it connects
+// to the published hostname and verifies the certificate.
 package main
 
 import (

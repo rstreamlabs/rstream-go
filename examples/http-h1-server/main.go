@@ -1,12 +1,17 @@
 // See LICENSE file in the project root for license information.
 
-// http-h1-server starts a minimal HTTP/1.1 server behind an rstream
-// BytestreamTunnel that returns the server hostname on every GET request.
-// rstream exposes the server at a TLS-terminated public endpoint so clients
-// need no VPN or SSH tunnel to reach it.
+// Command http-h1-server serves HTTP/1.1 over a private tunnel without
+// opening a local TCP port.
 //
-// Run: go run . (internal only) or go run . -publish (published HTTP endpoint)
-
+// The HTTP server accepts connections on the tunnel and returns its
+// hostname. Build both programs from the repository root, then run them
+// in separate terminals using the same project.
+//
+//	make http-h1-server http-h1-client
+//	./out/examples/http-h1-server
+//	./out/examples/http-h1-client
+//
+// Use -publish on both programs to try a published endpoint.
 package main
 
 import (

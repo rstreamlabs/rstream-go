@@ -1,11 +1,11 @@
 // See LICENSE file in the project root for license information.
 
-// http-h1-client makes an HTTP/1.1 GET request to http-h1-server through an
-// rstream BytestreamTunnel and prints the response. rstream gives any HTTP/1.1
-// service a secure, publicly reachable endpoint with no infrastructure changes.
+// Command http-h1-client sends an HTTP/1.1 request over a private tunnel.
 //
-// Run: go run . (rstream dialer) or go run . -publish (published HTTP endpoint)
-
+// Start http-h1-server in the same project. The client's HTTP transport
+// dials the tunnel by name and the server replies with its hostname.
+// With -publish on both programs, the client looks up the published
+// address and sends the request over HTTPS.
 package main
 
 import (
